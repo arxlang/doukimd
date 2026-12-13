@@ -4,9 +4,11 @@ title: Validated configuration and build models.
 
 from __future__ import annotations
 
+from dataclasses import dataclass as snapshot
 from dataclasses import field
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Mapping
+from urllib.parse import quote
 
 from public import public
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
@@ -229,10 +231,36 @@ class SearchSettings(Settings):
 
 
 @public
+class RoutingSettings(Settings):
+    """
+    title: Choose the public URL style for authored documents.
+    attributes:
+      style: Keep HTML filenames or publish directory indexes.
+    """
+
+    style: Literal['file', 'directory'] = 'file'
+
+
+@public
+class ContentSettings(Settings):
+    """
+    title: Select documentation sources before reading their contents.
+    attributes:
+      include: Match paths relative to the documentation root.
+      exclude: Omit matching paths even when included.
+    """
+
+    include: list[str] = Field(default_factory=lambda: ['**'])
+    exclude: list[str] = Field(default_factory=list)
+
+
+@public
 class Config(Settings):
     """
     title: Version one project configuration.
     attributes:
+      routing: Authored page URL policy.
+      content: Documentation source selection.
       schema_version:
         description: Configuration schema revision.
       site:
@@ -261,6 +289,8 @@ class Config(Settings):
         description: Selected source folder that confines API collection.
     """
 
+    routing: RoutingSettings = Field(default_factory=RoutingSettings)
+    content: ContentSettings = Field(default_factory=ContentSettings)
     schema_version: Literal[1] = 1
     site: SiteSettings
     project: ProjectSettings
@@ -391,13 +421,63 @@ class ApiSymbol:
 
 @public
 @typechecked
-@dataclass(config=ConfigDict(strict=True))
+@dataclass(frozen=True, config=ConfigDict(strict=True))
+class RouteEntry:
+    """
+    title: Bind a stable identity to one output file and public URL.
+    attributes:
+      identity: Source-qualified authored identity or API identifier.
+      source_key: Documentation-relative input, absent for virtual pages.
+      output_path: Unescaped relative output filename.
+      public_path: Encoded site-local path starting with a slash.
+    """
+
+    identity: str
+    source_key: str | None
+    output_path: str
+    public_path: str
+
+
+@public
+@typechecked
+@snapshot(frozen=True)
+class PageRecord:
+    """
+    title: Detached catalog entry available before rendering.
+    attributes:
+      identity: Logical page identity independent of routing style.
+      source_key: Documentation-relative input for authored pages.
+      kind: Authored format, API overview or API declaration.
+      title: Title determined during discovery.
+      output_path: Unescaped site-relative filename.
+      public_path: Encoded site-local path without a deployment prefix.
+      canonical_url: Absolute URL when a site base URL is configured.
+      meta: Recursively immutable page metadata.
+      symbol: Source-qualified API declaration identifier, if any.
+    """
+
+    identity: str
+    source_key: str | None
+    kind: Literal['markdown', 'notebook', 'api-index', 'api']
+    title: str
+    output_path: str
+    public_path: str
+    canonical_url: str | None
+    meta: Mapping[str, object]
+    symbol: str | None
+
+
+@public
+@typechecked
+@dataclass(frozen=True, config=ConfigDict(strict=True))
 class Page:
     """
     title: An authored or virtual page.
     attributes:
       route:
         description: Planned output path relative to the site root.
+      entry: Immutable resolved destination for link consumers.
+      planned: Explicit routing for discovered and generated pages.
       title:
         description: Display title for the page or navigation entry.
       body:
@@ -422,6 +502,27 @@ class Page:
     symbol: str | None = None
     anchors: set[str] = field(default_factory=set)
     notebook: Notebook | None = None
+    planned: RouteEntry | None = None
+
+    def __post_init__(self) -> None:
+        """
+        title: Keep the legacy physical route consistent with its plan.
+        """
+        if self.planned is not None and self.planned.output_path != self.route:
+            raise ValueError('Page route differs from its plan')
+
+    @property
+    def entry(self) -> RouteEntry:
+        """
+        title: Return the plan or infer a file route for standalone pages.
+        returns: Immutable destination for link and identity lookups.
+        """
+        if self.planned is not None:
+            return self.planned
+        key = self.route.removesuffix('.html') + '.md'
+        return RouteEntry(
+            'page:' + key, key, self.route, '/' + quote(self.route)
+        )
 
 
 @public

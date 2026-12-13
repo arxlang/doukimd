@@ -79,6 +79,13 @@ def test_index_snapshots_and_validation() -> None:
     pages.clear()
     page.anchors.add('later')
     assert site.pages == (page,)
+    assert site.by_identity['page:index.md'] is page
+    assert site.by_public_path['/index.html'] is page
+    assert site.by_source['index.md'] is page
+    assert site.resolve_page_target('index.md') is page
+    assert site.resolve_page_target('./') is page
+    with pytest.raises(BuildError, match='Ambiguous'):
+        SiteIndex([page, page])
     assert 'later' in site.by_route['index.html'].anchors
     with pytest.raises(TypeCheckError):
         SiteIndex([page, 'last'])  # type: ignore[list-item]

@@ -9,8 +9,11 @@ import posixpath
 import shutil
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
+from types import MappingProxyType
+from typing import Literal
 from urllib.parse import quote, unquote, urlsplit
 
 from jinja2 import (
@@ -35,6 +38,7 @@ from doukimd.content import (
     ProjectLoader,
     discover_pages,
     expand_page,
+    page_context,
     plan_pages,
 )
 from doukimd.errors import BuildError
@@ -46,12 +50,13 @@ from doukimd.markdown import (
     parse_document,
     resolve_references,
 )
-from doukimd.models import Config, Page, SiteBuild
+from doukimd.models import Config, Page, PageRecord, SiteBuild
 from doukimd.navigation import sidebar_for_page
 from doukimd.navigation_plan import NavigationPlan
 from doukimd.notebook_rendering import render_notebook
 from doukimd.output import PublishedFiles
 from doukimd.plugins import plugin_context
+from doukimd.routing import canonical_url, local_path, relative_public_url
 from doukimd.runtime import typechecked
 from doukimd.search import search_records
 from doukimd.theme import NavigationFragments, palette_colors, theme_assets
@@ -143,8 +148,9 @@ def highlight_code(code: str, language: str, attrs: str) -> str:
 def validate_links(
     tokens: list[Token],
     page: Page,
-    pages: SiteIndex | dict[str, Page],
+    pages: SiteIndex,
     assets: dict[str, bytes],
+    base_url: str,
 ) -> None:
     """
     title: Rewrite Markdown links and validate local files and anchors.
@@ -157,9 +163,9 @@ def validate_links(
         description: Pages with their planned output routes.
       assets:
         description: Asset destinations and bytes included in the build.
+      base_url: Configured deployment base or empty string.
     """
-
-    planned = pages.by_route if isinstance(pages, SiteIndex) else pages
+    prefix = unquote(urlsplit(base_url).path).rstrip('/')
 
     @typechecked
     def resolve(value: str) -> str:
@@ -173,36 +179,53 @@ def validate_links(
         """
         try:
             target = urlsplit(value)
+            if target.scheme or target.netloc:
+                return value
+            path = unquote(target.path, errors='strict')
+            rooted = target.path.startswith('/')
+            if rooted:
+                if prefix and (
+                    path == prefix or path.startswith(prefix + '/')
+                ):
+                    path = path[len(prefix) :]
+                path = path.removeprefix('/')
+            destination = pages.resolve_page_target(
+                path, origin=None if rooted else page
+            )
+            if destination is not None:
+                encoded = relative_public_url(page.entry, destination.entry)
+                if not target.path:
+                    encoded = ''
+            else:
+                source = page.entry.source_key or page.route
+                asset = local_path(path, '' if rooted else source)
+                if asset not in assets:
+                    # Preserve links to unrelated services at the host root.
+                    if rooted:
+                        return value
+                    raise BuildError(
+                        'references', f'Unknown local target: {value}'
+                    )
+                encoded = quote(
+                    posixpath.relpath(
+                        asset, posixpath.dirname(page.route) or '.'
+                    )
+                )
         except ValueError as error:
             raise BuildError(
                 'references', f'Invalid URL: {value}', page.source
             ) from error
-        if target.scheme or target.netloc or value.startswith('/'):
-            return value
-        path = unquote(target.path)
-        if path.endswith(('.md', '.ipynb')):
-            path = posixpath.splitext(path)[0] + '.html'
-        destination = path + 'index.html' if path.endswith('/') else path
-        route = (
-            posixpath.normpath(
-                posixpath.join(posixpath.dirname(page.route), destination)
-            )
-            if path
-            else page.route
-        )
-        if route not in planned and route not in assets:
+        except BuildError as error:
             raise BuildError(
-                'references', f'Unknown local target: {value}', page.source
-            )
-        if target.fragment and route in planned:
-            if unquote(target.fragment) not in planned[route].anchors:
+                'references', error.message, page.source
+            ) from error
+        if destination is not None and target.fragment:
+            if unquote(target.fragment) not in destination.anchors:
                 raise BuildError(
                     'references',
                     f'Unknown heading anchor: {value}',
                     page.source,
                 )
-        # Preserve URL escaping, including filenames with literal # and ?.
-        encoded = quote(path, safe="/:@!$&'()*+,;=-._~")
         return (
             encoded
             + (f'?{target.query}' if target.query else '')
@@ -252,21 +275,35 @@ def check_output_routes(routes: list[str]) -> None:
 
 @private
 @typechecked
-def render_site(
-    root: Path, config: Config, emit: Callable[[str, bytes], None]
-) -> int:
+@dataclass(frozen=True)
+class SitePlan:
     """
-    title: Validate a complete site and emit each artifact as it is rendered.
+    title: Per-call planning state shared by catalog and rendering.
+    attributes:
+      root: Absolute project directory.
+      config: Validated site settings.
+      api: Statically collected symbol inventory.
+      site: Planned pages before anchor assignment.
+    """
+
+    root: Path
+    config: Config
+    api: ApiIndex
+    site: SiteIndex
+
+
+@private
+@typechecked
+def plan_site(config_path: Path) -> SitePlan:
+    """
+    title: Plan pages without loading plugins, templates or output.
     parameters:
-      root:
-        description: Project root used to resolve relative paths.
-      config:
-        description: Validated project configuration.
-      emit:
-        description: Sink that writes, retains, or discards one artifact.
-    returns:
-      description: Number of successfully rendered pages.
+      config_path: Path to the project configuration file.
+    returns: Fresh page and symbol indexes for this invocation.
     """
+    config_path = config_path.resolve()
+    root = config_path.parent
+    config = load_config(config_path)
     inventory = collect_api(root, config)
     pages = discover_pages(root, config)
     source_names = {source.name for source in config.api.sources}
@@ -285,6 +322,91 @@ def render_site(
     site = SiteIndex(pages)
     if not pages:
         raise BuildError('planning', 'The site has no pages')
+    check_output_routes(list(site.by_route))
+    return SitePlan(root, config, api, site)
+
+
+@private
+@typechecked
+def freeze_metadata(value: object) -> object:
+    """
+    title: Snapshot nested JSON containers without sharing mutable values.
+    parameters:
+      value: Validated metadata value.
+    returns: Immutable scalar, tuple or read-only mapping.
+    """
+    if isinstance(value, dict):
+        return MappingProxyType(
+            {k: freeze_metadata(v) for k, v in value.items()}
+        )
+    if isinstance(value, list):
+        return tuple(freeze_metadata(item) for item in value)
+    return value
+
+
+@private
+@typechecked
+def page_record(page: Page, base_url: str) -> PageRecord:
+    """
+    title: Detach one page from mutable build state.
+    parameters:
+      page: Planned internal page.
+      base_url: Validated deployment base.
+    returns: Public catalog entry.
+    """
+    entry = page.entry
+    kind: Literal['markdown', 'notebook', 'api-index', 'api']
+    if entry.source_key is None:
+        kind = 'api' if page.symbol else 'api-index'
+    else:
+        kind = 'notebook' if page.notebook is not None else 'markdown'
+    return PageRecord(
+        entry.identity,
+        entry.source_key,
+        kind,
+        page.title,
+        entry.output_path,
+        entry.public_path,
+        canonical_url(base_url, entry),
+        MappingProxyType(
+            {k: freeze_metadata(v) for k, v in page.settings.meta.items()}
+        ),
+        page.symbol,
+    )
+
+
+@public
+@typechecked
+def page_catalog(config_path: Path) -> tuple[PageRecord, ...]:
+    """
+    title: Inspect planned pages without rendering or publishing the site.
+    summary: Static discovery validates sources and page routes. Asset, link,
+      template and plugin checks belong to a complete build.
+    parameters:
+      config_path: Path to the project configuration file.
+    returns: Immutable snapshots in deterministic build order.
+    raises:
+      BuildError: Invalid configuration, source, declaration or page route.
+    """
+    plan = plan_site(config_path)
+    return tuple(
+        page_record(page, plan.config.site.base_url)
+        for page in plan.site.pages
+    )
+
+
+@private
+@typechecked
+def render_site(plan: SitePlan, emit: Callable[[str, bytes], None]) -> int:
+    """
+    title: Validate a complete site and emit each artifact as it is rendered.
+    parameters:
+      plan: Shared site and API routing plan.
+      emit: Sink that writes, retains, or discards one artifact.
+    returns: Number of successfully rendered pages.
+    """
+    root, config, api, site = plan.root, plan.config, plan.api, plan.site
+    inventory, routes, pages = api.symbols, api.routes, site.pages
     context: dict[str, object] = {
         'site': config.site.model_dump(),
         'project': config.project.model_dump(),
@@ -331,11 +453,11 @@ def render_site(
         assign_anchors(tokens, page)
         documents[page.route] = tokens
     assets = copy_assets(root, config)
-    by_route = {page.route: page for page in pages}
+    by_route = site.by_route
     for page in pages:
         tokens = documents[page.route]
         resolve_references(tokens, page, api, api)
-        validate_links(tokens, page, site, assets)
+        validate_links(tokens, page, site, assets, config.site.base_url)
     loaders: list[BaseLoader] = [PackageLoader('doukimd', 'themes/default')]
     if config.theme.directory is not None:
         custom = project_path(root, config.theme.directory)
@@ -388,9 +510,7 @@ def render_site(
             html = environment.get_template(page.settings.template).render(
                 **context,
                 page={
-                    **page.settings.model_dump(),
-                    'title': page.title,
-                    'url': page.route,
+                    **page_context(page, config),
                     'kind': (
                         inventory[page.symbol].kind if page.symbol else None
                     ),
@@ -426,11 +546,8 @@ def render_site(
                     if config.theme.framework == 'bootstrap'
                     else None
                 ),
-                home_url=posixpath.relpath(
-                    'index.html'
-                    if 'index.html' in by_route
-                    else pages[0].route,
-                    relative,
+                home_url=relative_public_url(
+                    page.entry, by_route.get('index.html', pages[0]).entry
                 ),
             )
         except TemplateError as error:
@@ -501,11 +618,10 @@ def compile_site(config_path: Path) -> SiteBuild:
       description: All generated bytes and page count; use check_site to
         validate or build_site to publish without buffering the output.
     """
-    config_path = config_path.resolve()
-    config = load_config(config_path)
-    output_path(config_path.parent, config)
+    plan = plan_site(config_path)
+    output_path(plan.root, plan.config)
     artifacts: dict[str, bytes] = {}
-    count = render_site(config_path.parent, config, artifacts.__setitem__)
+    count = render_site(plan, artifacts.__setitem__)
     return SiteBuild(artifacts, count)
 
 
@@ -520,9 +636,8 @@ def check_site(config_path: Path) -> SiteBuild:
     returns:
       description: Validated page count and an empty artifact dictionary.
     """
-    config_path = config_path.resolve()
-    config = load_config(config_path)
-    output_path(config_path.parent, config)
+    plan = plan_site(config_path)
+    output_path(plan.root, plan.config)
 
     @typechecked
     def discard(route: str, data: bytes) -> None:
@@ -535,7 +650,7 @@ def check_site(config_path: Path) -> SiteBuild:
             description: Generated bytes to discard.
         """
 
-    count = render_site(config_path.parent, config, discard)
+    count = render_site(plan, discard)
     return SiteBuild({}, count)
 
 
@@ -550,9 +665,8 @@ def build_site(config_path: Path) -> SiteBuild:
     returns:
       description: Published files read on demand and page count.
     """
-    config_path = config_path.resolve()
-    config = load_config(config_path)
-    output = output_path(config_path.parent, config)
+    plan = plan_site(config_path)
+    output = output_path(plan.root, plan.config)
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(
         prefix='.doukimd-', dir=output.parent
@@ -576,7 +690,7 @@ def build_site(config_path: Path) -> SiteBuild:
             target.write_bytes(content)
             routes.append(route)
 
-        count = render_site(config_path.parent, config, write)
+        count = render_site(plan, write)
         previous = Path(temporary) / 'previous'
         if output.exists():
             output.rename(previous)

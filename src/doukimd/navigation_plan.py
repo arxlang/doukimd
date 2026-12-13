@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from functools import cached_property
 from types import MappingProxyType
 from typing import Literal, Mapping
-from urllib.parse import quote, unquote, urlsplit
+from urllib.parse import unquote, urlsplit
 
 from public import private
 
@@ -22,6 +22,7 @@ from doukimd.navigation import (
     module_navigation,
     sidebar_for_page,
 )
+from doukimd.routing import rebase_path
 from doukimd.runtime import typechecked
 
 
@@ -73,9 +74,7 @@ def relative_url(url: str | None, directory: str) -> str | None:
     target = urlsplit(url)
     if target.scheme or target.netloc:
         return url
-    path = quote(posixpath.relpath(unquote(target.path), directory))
-    if target.path.endswith('/'):
-        path = './' if path == '.' else path + '/'
+    path = rebase_path(directory, target.path)
     return (
         path
         + (f'?{target.query}' if target.query else '')
@@ -184,18 +183,20 @@ class PreparedMenu:
             if item.url is not None:
                 target = urlsplit(item.url)
                 if not target.scheme and not target.netloc:
-                    path = unquote(target.path)
-                    route = path + 'index.html' if path.endswith('/') else path
-                    target_page = site.by_route.get(posixpath.normpath(route))
+                    target_page = site.resolve_page_target(
+                        unquote(target.path)
+                    )
             if target_page is None:
                 return node
             scoped_sidebar = (
                 not header
                 and item.layout == 'modules'
-                and target_page.route != 'api/index.html'
+                and target_page is not site.api_page
             )
             if not scoped_sidebar:
-                current.setdefault(target_page.route, []).append(identifier)
+                current.setdefault(target_page.entry.identity, []).append(
+                    identifier
+                )
             symbol = target_page.symbol
             if symbol is not None:
                 if header and (
@@ -209,7 +210,7 @@ class PreparedMenu:
             if (
                 header
                 and item.layout == 'modules'
-                and target_page.route == 'api/index.html'
+                and target_page is site.api_page
             ):
                 api_nodes.append(identifier)
             if configured and item.kind is None and item.layout != 'modules':
@@ -288,7 +289,7 @@ class MenuSelection:
           api:
             description: Indexed API declarations used for symbol lookup.
         """
-        current = frozenset(menu.current_nodes.get(page.route, ()))
+        current = frozenset(menu.current_nodes.get(page.entry.identity, ()))
         active = set(current)
         for prefix, identifiers in menu.prefixes.items():
             if page.route.startswith(prefix):

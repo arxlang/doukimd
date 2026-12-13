@@ -5,7 +5,6 @@ title: Discover authored pages and expand their Markdown templates.
 from __future__ import annotations
 
 import hashlib
-import posixpath
 import re
 
 from collections import Counter
@@ -25,9 +24,16 @@ from pydantic import ValidationError
 from doukimd.config import project_path, read_yaml
 from doukimd.errors import BuildError
 from doukimd.indexes import ApiIndex
-from doukimd.models import ApiSymbol, Config, Page, PageSettings
+from doukimd.models import ApiSymbol, Config, Page, PageSettings, RouteEntry
 from doukimd.notebook_models import MarkdownCell
 from doukimd.notebooks import load_notebook, notebook_text
+from doukimd.routing import (
+    api_destination,
+    canonical_url,
+    matches_source,
+    plan_authored_route,
+    relative_public_url,
+)
 from doukimd.runtime import typechecked
 
 
@@ -121,6 +127,13 @@ def discover_pages(root: Path, config: Config) -> list[Page]:
     for path in sorted([*docs.rglob('*.md'), *docs.rglob('*.ipynb')]):
         if not path.resolve().is_relative_to(docs):
             raise BuildError('discovery', 'Page escapes docs directory', path)
+        key = path.relative_to(docs).as_posix()
+        selection = config.content
+        if not any(matches_source(key, p) for p in selection.include) or any(
+            matches_source(key, p) for p in selection.exclude
+        ):
+            continue
+        entry = plan_authored_route(key, config.routing)
         notebook = None
         if path.suffix == '.ipynb':
             notebook = load_notebook(path)
@@ -154,14 +167,20 @@ def discover_pages(root: Path, config: Config) -> list[Page]:
                 raise BuildError('discovery', str(error), path) from error
             settings, text = split_front_matter(text, path)
         body = text
-        relative = path.relative_to(docs)
-        route = relative.with_suffix('.html').as_posix()
         title = settings.title
         if title is None:
             heading = re.search(r'^# +(.+)$', body, flags=re.MULTILINE)
-            title = heading[1] if heading else relative.stem
+            title = heading[1] if heading else path.stem
         pages.append(
-            Page(route, title, body, settings, path, notebook=notebook)
+            Page(
+                entry.output_path,
+                title,
+                body,
+                settings,
+                path,
+                notebook=notebook,
+                planned=entry,
+            )
         )
     return pages
 
@@ -184,7 +203,7 @@ def api_route(identifier: str) -> str:
 @private
 @typechecked
 def api_summary(
-    items: tuple[ApiSymbol, ...], route: str, api: ApiIndex
+    items: tuple[ApiSymbol, ...], route: RouteEntry, api: ApiIndex
 ) -> str:
     """
     title: Group links to immediate API children by declaration kind.
@@ -192,9 +211,8 @@ def api_summary(
       items:
         description: Entries to process in display order.
       route:
-        description: Planned output path relative to the site root.
-      api:
-        description: Indexed API declarations used for symbol lookup.
+        description: Origin of the summary.
+      api: Planned API destinations by symbol.
     returns:
       description: Markdown links grouped by immediate declaration kind.
     """
@@ -218,15 +236,15 @@ def api_summary(
             continue
         sections.append(f'## {title}')
         for item in members:
-            target = posixpath.relpath(
-                api.routes[item.identifier], posixpath.dirname(route)
+            target = relative_public_url(
+                route, api.destinations[item.identifier]
             )
             summary = ' '.join(
                 str(item.documentation.get('title', '')).split()
             )
             label = (
                 f'{item.source_name} / {item.name}'
-                if route == 'api/index.html' and item.source_name
+                if route.identity == 'api:index' and item.source_name
                 else item.name
             )
             sections.append(
@@ -260,14 +278,16 @@ def plan_pages(
             if counts[route.casefold()] > 1:
                 suffix = hashlib.sha256(name.encode('utf-8')).hexdigest()[:16]
                 routes[name] = route[:-5] + f'--{suffix}.html'
+        overview = api_destination('api/index.html')
         api = ApiIndex(inventory, routes)
         roots = tuple(inventory[name] for name in api.roots.get(None, ()))
         pages.append(
             Page(
-                'api/index.html',
+                overview.output_path,
                 'API Docs',
-                api_summary(roots, 'api/index.html', api),
+                api_summary(roots, overview, api),
                 PageSettings(),
+                planned=overview,
             )
         )
         for identifier, item in sorted(inventory.items()):
@@ -283,11 +303,12 @@ def plan_pages(
                     f'::: api {identifier}\n:::\n\n'
                     + api_summary(
                         api.children.get(identifier, ()),
-                        route,
+                        api.destinations[identifier],
                         api,
                     ),
                     PageSettings(),
                     symbol=identifier,
+                    planned=api.destinations[identifier],
                 )
             )
     seen: set[str] = set()
@@ -344,11 +365,7 @@ def expand_page(
     try:
         return environment.from_string(page.body).render(
             **context,
-            page={
-                **page.settings.model_dump(),
-                'title': page.title,
-                'url': page.route,
-            },
+            page=page_context(page, config),
         )
     except TemplateError as error:
         raise BuildError(
@@ -356,3 +373,22 @@ def expand_page(
             f'{error}; locations refer to the Markdown template',
             page.source,
         ) from error
+
+
+@private
+@typechecked
+def page_context(page: Page, config: Config) -> dict[str, object]:
+    """
+    title: Share page destinations across body and theme templates.
+    parameters:
+      page: Planned page.
+      config: Validated project configuration.
+    returns: Page settings and resolved presentation fields.
+    """
+    return {
+        **page.settings.model_dump(),
+        'title': page.title,
+        'url': page.route,
+        'public_path': page.entry.public_path,
+        'canonical_url': canonical_url(config.site.base_url, page.entry),
+    }

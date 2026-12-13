@@ -6,13 +6,20 @@ from __future__ import annotations
 
 import json
 
+from dataclasses import FrozenInstanceError
 from pathlib import Path
 
 import pytest
 
 from click.testing import CliRunner
 
-from doukimd.build import MANIFEST, build_site, check_site, compile_site
+from doukimd.build import (
+    MANIFEST,
+    build_site,
+    check_site,
+    compile_site,
+    page_catalog,
+)
 from doukimd.cli import main
 from doukimd.errors import BuildError
 from doukimd.runtime import typechecked
@@ -49,8 +56,19 @@ def test_full_example_and_repeatability(example: Path) -> None:
     assert json.loads(first.files[MANIFEST])['generator'] == 'doukimd'
     assert dict(first.files) == compile_site(path).files
     entries = json.loads(first.files['search.json'])
-    assert {entry['url'].split('#')[0] for entry in entries} == {
+    records = page_catalog(path)
+    assert {record.output_path for record in records} == {
         route for route in first.files if route.endswith('.html')
+    }
+    assert {entry['url'].split('#')[0] for entry in entries} == {
+        'index.html',
+        'plain.html',
+        'api/',
+        'api/python/example.html',
+        'api/python/example.add.html',
+    }
+    assert {record.public_path for record in records} == {
+        '/' + entry['url'].split('#')[0] for entry in entries
     }
 
 
@@ -111,6 +129,8 @@ def test_cli_error_and_version(project: Path) -> None:
         ('::: api python:missing\nshow_source: "yes"\n:::', 'markdown'),
         ('See {@api python:missing}.', 'No generated API page'),
         ('[Missing](missing.md)', 'Unknown local target'),
+        ('[Missing](index.ipynb)', 'Unknown local target'),
+        ('[Unsafe](%2e%2e/private.md)', 'Unsafe local path'),
         ('[Missing](#missing)', 'Unknown heading anchor'),
         ('![Missing](assets/missing.png)', 'Unknown local target'),
     ],
@@ -290,3 +310,181 @@ def test_removed_pages_do_not_leave_stale_output(project: Path) -> None:
     extra.unlink()
     build_site(config)
     assert not (project / 'build/extra.html').exists()
+
+
+@typechecked
+def test_directory_site(project: Path) -> None:
+    """
+    title: Resolve nested source links before rebasing for directory output.
+    parameters:
+      project: Minimal site with an Open Science Labs style section.
+    """
+    config = project / 'doukimd.yaml'
+    config.write_text(
+        """site:
+  title: Community
+  base_url: https://example.org/labs/
+project: {name: labs}
+routing: {style: directory}
+theme: {directory: theme}
+navigation:
+  navbar:
+    - {title: Community, path: partnership/community/index.md}
+    - {title: Home, path: index.md}
+    - {title: Coordinator, path: partnership/community/coordinator.md}
+  sidebars:
+    - id: community
+      title: Participation
+      paths: [partnership/community/]
+      items:
+        - {title: Overview, path: partnership/community/}
+""",
+        encoding='utf-8',
+    )
+    (project / 'theme').mkdir()
+    (project / 'theme/page.html').write_text(
+        '{{ page.url }}|{{ page.public_path }}|{{ page.canonical_url }}\n'
+        '{{ content | safe }}\n{{ home_url }}\n'
+        '{% for item in navbar %}{{ item.url }} {{ item.active }} '
+        '{{ item.current }}\n{% endfor %}'
+        '{{ sidebar_title }} {% for item in navigation %}'
+        '{{ item.url }}{% endfor %}'
+    )
+    docs = project / 'docs'
+    section = docs / 'partnership/community'
+    section.mkdir(parents=True)
+    (section / 'index.md').write_text(
+        '---\nhtml: true\n---\n# Community\n\n## Scope\n\n'
+        '<a id="covidhealth-safety-policy"></a>\n\n'
+        '## COVID/Health & Safety Policy'
+    )
+    (docs / 'assets').mkdir()
+    (docs / 'assets/note.txt').write_text('Example')
+    (section / 'coordinator.md').write_text(
+        '---\nrender: jinja\nhtml: true\n---\n# Coordinator\n\n'
+        'Body {{ page.public_path }} {{ page.canonical_url }}\n\n'
+        '[Overview](index.md?view=all#scope)\n'
+        '[Policy](index.md#covidhealth-safety-policy)\n'
+        '[Home](/labs/)\n[Scope](/partnership/community/#scope)\n'
+        '[Data](../../assets/note.txt)\n'
+        '<a href="/labs/partnership/community/#scope">HTML</a>\n'
+        '[Guide](../../caf%C3%A9%20%231.md#intro)\n'
+        '[Self](#coordinator)\n[Query](?page=2)\n',
+        encoding='utf-8',
+    )
+    (docs / 'café #1.md').write_text('# Intro', encoding='utf-8')
+    result = compile_site(config)
+    records = page_catalog(config)
+    assert {p.output_path for p in records} == {
+        path for path in result.files if path.endswith('.html')
+    }
+    assert {p.public_path for p in records} == {
+        '/',
+        '/partnership/community/',
+        '/partnership/community/coordinator/',
+        '/caf%C3%A9%20%231/',
+    }
+    assert {p.canonical_url for p in records} == {
+        'https://example.org/labs' + p.public_path for p in records
+    }
+    route = 'partnership/community/coordinator/'
+    html = result.files[route + 'index.html'].decode()
+    canonical = 'https://example.org/labs/' + route
+    assert f'{route}index.html|/{route}|{canonical}' in html
+    assert f'Body /{route} {canonical}' in html
+    assert 'href="../?view=all#scope"' in html
+    assert 'href="../#covidhealth-safety-policy"' in html
+    assert html.count('href="../#scope"') == 2
+    assert 'href="../../../"' in html
+    assert 'href="../../../assets/note.txt"' in html
+    assert 'href="../../../caf%C3%A9%20%231/#intro"' in html
+    assert 'href="#coordinator"' in html and 'href="?page=2"' in html
+    assert (
+        '\n../../../\n../ True False\n../../../ False False\n./ True True'
+        in html
+    )
+    assert 'Participation ../' in html
+    urls = {item['url'] for item in json.loads(result.files['search.json'])}
+    assert urls == {
+        './',
+        route,
+        'partnership/community/',
+        'partnership/community/#scope',
+        'partnership/community/#covid-health-safety-policy',
+        'caf%C3%A9%20%231/',
+    }
+    (section / 'index.md').write_text('[Bad](/labs/#missing)')
+    with pytest.raises(BuildError, match='Unknown heading anchor'):
+        compile_site(config)
+
+
+@typechecked
+def test_catalog_without_rendering(example: Path) -> None:
+    """
+    title: Expose immutable records before any plugin, Jinja or output work.
+    parameters:
+      example: Example with static API collection.
+    """
+    config = example / 'doukimd.yaml'
+    config.write_text(config.read_text() + 'plugins: [absent]\n')
+    (example / 'docs/index.md').write_text(
+        '---\nrender: jinja\nmeta:\n  authors: [{name: Ada}]\n'
+        'search: false\n---\n# Home\n{{ missing }}'
+    )
+    source = example / 'src/example.py'
+    source.write_text(
+        source.read_text() + '\nraise RuntimeError("imported")\n'
+    )
+    records = page_catalog(config)
+    assert records == page_catalog(config)
+    assert not (example / 'build').exists()
+    assert {p.kind for p in records} == {'markdown', 'api-index', 'api'}
+    page = next(p for p in records if p.source_key == 'index.md')
+    assert page.identity == 'page:index.md'
+    assert page.canonical_url is None
+    assert page.meta['authors'] == ({'name': 'Ada'},)
+    with pytest.raises(TypeError):
+        page.meta['authors'][0]['name'] = 'Changed'
+    with pytest.raises(FrozenInstanceError):
+        page.title = 'Changed'
+    with pytest.raises(BuildError, match='Plugin is not installed'):
+        compile_site(config)
+
+
+@typechecked
+def test_source_selection_and_route_collisions(project: Path) -> None:
+    """
+    title: Exclude before loading and fail on ambiguous directory indexes.
+    parameters:
+      project: Temporary documentation tree.
+    """
+    docs = project / 'docs'
+    config = project / 'doukimd.yaml'
+    original = config.read_text()
+    (docs / 'about').mkdir()
+    (docs / 'about.md').write_text('# About')
+    (docs / 'about/index.md').write_text('# Other')
+    previous = dict(build_site(config).files)
+    config.write_text(original + 'routing: {style: directory}\n')
+    for operation in [page_catalog, build_site]:
+        with pytest.raises(BuildError, match='Duplicate route'):
+            operation(config)
+    for name, data in previous.items():
+        assert (project / 'build' / name).read_bytes() == data
+    (docs / 'draft.md').write_text('---\ninvalid: true\n---\n')
+    for folder in [docs, docs / 'about']:
+        checkpoints = folder / '.ipynb_checkpoints'
+        checkpoints.mkdir()
+        (checkpoints / 'broken.ipynb').write_text('invalid')
+    config.write_text(
+        config.read_text()
+        + """content:
+  include: [index.md, "about/**", "**/*.ipynb"]
+  exclude: ["**/.ipynb_checkpoints/**"]
+"""
+    )
+    assert [p.source_key for p in page_catalog(config)] == [
+        'about/index.md',
+        'index.md',
+    ]
+    assert build_site(config).page_count == 2

@@ -140,7 +140,8 @@ def search_records(page: Page, tokens: list[Token]) -> list[dict[str, str]]:
     """
     if not page.settings.search:
         return []
-    url = quote(page.route)
+    # Search links resolve against search.json, including subpath installs.
+    url = page.entry.public_path.removeprefix('/') or './'
     title = page.symbol.removeprefix('python:') if page.symbol else page.title
     records = [{'title': title, 'url': url, 'text': document_text(tokens)}]
     headings = [

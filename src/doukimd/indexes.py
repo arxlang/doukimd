@@ -7,11 +7,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Mapping
+from urllib.parse import quote
 
 from public import private
 
 from doukimd.errors import BuildError
-from doukimd.models import ApiSymbol, Page
+from doukimd.models import ApiSymbol, Page, RouteEntry
+from doukimd.routing import api_destination, local_path
 from doukimd.runtime import typechecked
 
 
@@ -29,6 +31,7 @@ class ApiIndex:
         description: API declarations keyed by stable identity.
       routes:
         description: Planned output routes used to validate destinations.
+      destinations: Generated page destinations by declaration identity.
       children:
         description: Immediate children in display order.
       roots:
@@ -43,6 +46,7 @@ class ApiIndex:
 
     symbols: Mapping[str, ApiSymbol]
     routes: Mapping[str, str]
+    destinations: Mapping[str, RouteEntry]
     children: Mapping[str | None, tuple[ApiSymbol, ...]]
     roots: Mapping[str | None, tuple[str, ...]]
     exact_names: Mapping[tuple[str | None, str], tuple[str, ...]]
@@ -80,6 +84,16 @@ class ApiIndex:
         object.__setattr__(self, 'symbols', MappingProxyType(captured))
         object.__setattr__(
             self, 'routes', MappingProxyType(dict(routes or {}))
+        )
+        object.__setattr__(
+            self,
+            'destinations',
+            MappingProxyType(
+                {
+                    name: api_destination(path, name)
+                    for name, path in self.routes.items()
+                }
+            ),
         )
         object.__setattr__(
             self,
@@ -145,6 +159,9 @@ class SiteIndex:
         description: Pages with their planned output routes.
       by_route:
         description: Pages indexed by output route.
+      by_source: Authored pages by documentation-relative source.
+      by_public_path: Pages by encoded site-local public path.
+      by_identity: All pages by stable logical identity.
       by_symbol:
         description: Generated pages indexed by API identity.
       api_page:
@@ -153,6 +170,9 @@ class SiteIndex:
 
     pages: tuple[Page, ...]
     by_route: Mapping[str, Page]
+    by_source: Mapping[str, Page]
+    by_public_path: Mapping[str, Page]
+    by_identity: Mapping[str, Page]
     by_symbol: Mapping[str, Page]
     api_page: Page | None
 
@@ -164,6 +184,30 @@ class SiteIndex:
             description: Pages with their planned output routes.
         """
         captured = tuple(pages)
+        sources: dict[str, Page] = {}
+        identities: dict[str, Page] = {}
+        public_paths: dict[str, Page] = {}
+        for page in captured:
+            entry = page.entry
+            if (
+                entry.identity in identities
+                or entry.public_path in public_paths
+                or entry.source_key in sources
+            ):
+                raise BuildError(
+                    'planning',
+                    f'Ambiguous page: {entry.identity}',
+                    page.source,
+                )
+            if entry.source_key is not None:
+                sources[entry.source_key] = page
+            identities[entry.identity] = page
+            public_paths[entry.public_path] = page
+        object.__setattr__(self, 'by_source', MappingProxyType(sources))
+        object.__setattr__(
+            self, 'by_public_path', MappingProxyType(public_paths)
+        )
+        object.__setattr__(self, 'by_identity', MappingProxyType(identities))
         object.__setattr__(self, 'pages', captured)
         object.__setattr__(
             self,
@@ -188,11 +232,35 @@ class SiteIndex:
                 (
                     page
                     for page in captured
-                    if page.route == 'api/index.html' and page.source is None
+                    if page.entry.identity == 'api:index'
                 ),
                 None,
             ),
         )
+
+    def resolve_page_target(
+        self, path: str, *, origin: Page | None = None
+    ) -> Page | None:
+        """
+        title: Resolve decoded source references or public output links.
+        parameters:
+          path: Decoded URL path without query, prefix or fragment.
+          origin: Referring page, omitted for site-root lookups.
+        returns: Planned page, or null so callers can check assets.
+        """
+        if not path and origin is not None:
+            return origin
+        if path.endswith(('.md', '.ipynb')):
+            source = origin.entry.source_key if origin else None
+            return self.by_source.get(local_path(path, source or ''))
+        key = local_path(path, origin.route if origin else '')
+        target = self.by_public_path.get('/' + quote(key))
+        if target is not None:
+            return target
+        # File-style sites also accept directory links to index.html.
+        if not key or key.endswith('/'):
+            key += 'index.html'
+        return self.by_route.get(key)
 
 
 @private
