@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from doukimd.api import collect_api
-from doukimd.build import compile_site
+from doukimd.build import compile_site, page_catalog
 from doukimd.config import load_config
 from doukimd.errors import BuildError
 from doukimd.runtime import typechecked
@@ -213,6 +213,13 @@ source: second
     assert '2' in html
     symbols = json.loads(site.files['symbols.json'])['symbols']
     assert symbols['python:first:shared.VALUE']['source_name'] == 'first'
+    catalog = {p.identity: p for p in page_catalog(path)}
+    for name in ('first', 'second'):
+        key = f'python:{name}:shared.VALUE'
+        assert catalog[key].symbol == key
+        assert catalog[key].source_key is None
+        assert catalog[key].output_path == symbols[key]['url']
+        assert catalog[key].public_path == '/' + symbols[key]['url']
     page.write_text('{@api shared.VALUE}', encoding='utf-8')
     with pytest.raises(BuildError, match='Ambiguous'):
         compile_site(path)

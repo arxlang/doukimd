@@ -114,6 +114,21 @@ test("lazy loading, nested URLs, ranking, section deduplication, and cache", asy
   assert.match(b.status(), /at least 2/);
 });
 
+test("directory results stay under the search index deployment prefix", async () => {
+  const b = browser({
+    base: "https://docs.example/project/guide/topic/",
+    records: [
+      { title: "Home", url: "./", text: "welcome" },
+      { title: "Scope", url: "caf%C3%A9/#scope", text: "community" },
+    ],
+  });
+  b.open();
+  await b.query("welcome");
+  assert.equal(b.links()[0].href, "https://docs.example/project/");
+  await b.query("community");
+  assert.equal(b.links()[0].href, "https://docs.example/project/caf%C3%A9/#scope");
+});
+
 test("shortcuts, arrow keys, dialog focus restoration, and editable exclusions", async () => {
   const b = browser();
   const event = b.key("/", b.ids["search-open"]);

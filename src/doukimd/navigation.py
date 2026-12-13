@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import posixpath
 
-from urllib.parse import quote, unquote, urlsplit
+from urllib.parse import unquote, urlsplit
 
 from public import private, public
 
@@ -20,6 +20,7 @@ from doukimd.models import (
     Page,
     SidebarSettings,
 )
+from doukimd.routing import relative_public_url
 from doukimd.runtime import typechecked
 
 
@@ -40,15 +41,10 @@ def navigation_item(
     returns:
       description: Navigation entry with a relative URL and active state.
     """
-    selected = target.route == current.route
-    url = posixpath.relpath(
-        target.route, posixpath.dirname(current.route) or '.'
-    )
-    if target.route == 'api/index.html' and target.source is None:
-        url = url.removesuffix('index.html') or './'
+    selected = target.entry.identity == current.entry.identity
     return NavigationItem(
         title=target.title,
-        url=quote(url),
+        url=relative_public_url(current.entry, target.entry),
         current=selected,
         active=selected or any(item.active for item in children),
         children=children,
@@ -115,12 +111,12 @@ def automatic_navigation(
         if page.symbol is not None:
             continue
         children: list[NavigationItem] = []
-        if page.route == 'api/index.html' and page.source is None:
+        if page is site.api_page:
             children = [
                 symbol_navigation(name) for name in by_parent.get(None, [])
             ]
         item = navigation_item(page, current, children)
-        if page.route == 'api/index.html' and page.source is None:
+        if page is site.api_page:
             item = item.model_copy(update={'layout': 'modules'})
         navigation.append(item)
     return navigation
@@ -260,11 +256,7 @@ def local_target(path: str, pages: SiteIndex | list[Page]) -> tuple[Page, str]:
         or not route
     ):
         raise BuildError('navigation', f'Invalid page path: {path}')
-    if route.endswith(('.md', '.ipynb')):
-        route = posixpath.splitext(route)[0] + '.html'
-    if route.endswith('/'):
-        route += 'index.html'
-    page = site_index(pages).by_route.get(route)
+    page = site_index(pages).resolve_page_target(route)
     if page is None:
         raise BuildError('navigation', f'Unknown page: {path}')
     if target.fragment and unquote(target.fragment) not in page.anchors:

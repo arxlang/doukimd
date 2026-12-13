@@ -13,6 +13,7 @@ from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from doukimd.errors import BuildError
 from doukimd.models import Config
+from doukimd.routing import safe_key, valid_base_url
 from doukimd.runtime import typechecked
 
 JSON_MAPPING = TypeAdapter(dict[str, JsonValue])
@@ -119,6 +120,13 @@ def load_config(path: Path) -> Config:
         raise BuildError(
             'config', 'Site title and project name cannot be empty'
         )
+    if not valid_base_url(config.site.base_url):
+        raise BuildError('config', 'Invalid site.base_url', path)
+    for pattern in (*config.content.include, *config.content.exclude):
+        if not safe_key(pattern):
+            raise BuildError(
+                'config', f'Invalid content pattern: {pattern}', path
+            )
     names = config.plugins
     if len(names) != len(set(names)):
         raise BuildError('config', 'Plugin names must be unique', path)

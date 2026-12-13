@@ -295,7 +295,60 @@ Relative Markdown links are rewritten to HTML and checked after all pages
 and heading anchors are known. Duplicate heading anchors get stable numeric
 suffixes. Local images and downloads must match the configured `assets`
 patterns (by default `docs/assets/**`).
-External and site-root links are not fetched or checked.
+Absolute external URLs are left alone. Known site-root paths, with or
+without the configured deployment prefix, are checked and rebased. Unknown
+root paths may belong to another application and pass through unchanged.
+
+### Page routes and discovery
+
+By default every Markdown file and notebook under `docs_dir` keeps its
+relative path with an `.html` extension. To serve directory URLs under a
+deployment prefix, set these options in your configuration:
+
+```yaml
+site:
+  title: Community
+  base_url: https://example.org/labs
+routing:
+  style: directory
+content:
+  include: ["**/*.md", "**/*.ipynb"]
+  exclude: ["**/.ipynb_checkpoints/**", "drafts/**"]
+```
+
+Patterns match whole, case-sensitive paths relative to `docs_dir`. Use
+`/` between components. Within a component, `*`, `?` and bracket expressions
+match filenames. A whole `**` component spans zero or more components.
+Exclusions take priority before parsing. Asset selection is separate.
+
+With `style: directory`, `index.md` serves `/`. Both `about.md` and
+`about/index.md` would write `about/index.html` and serve `/about/`, so
+selecting both fails. Generated API filenames stay fixed. From
+`about/team.md`, link to the sibling source with `[Overview](index.md)`.
+The resulting link is `../` from `/about/team/`. Source links must use the
+actual extension. Links to public directories resolve from the public URL.
+
+In templates, `page.url` remains the physical filename, `page.public_path`
+is the encoded site path and `page.canonical_url` includes the optional
+HTTP(S) base, for example `https://example.org/labs/about/`. Without a
+base the canonical value is null. For a legacy fragment, an explicit
+`<a id="old-name"></a>` on a trusted `html: true` page preserves the old
+link without changing how other headings are named.
+
+### Inspect planned pages
+
+```python
+from pathlib import Path
+from doukimd.build import page_catalog
+
+for page in page_catalog(Path("doukimd.yaml")):
+    print(page.identity, page.public_path)
+```
+
+The catalog contains immutable records for selected documents and generated
+API pages, including pages omitted from search. It uses static discovery
+without rendering, running plugins or writing output. Run `doukimd check`
+to also validate links, assets and templates.
 
 Output includes HTML, CSS, the local search script and index, `symbols.json`,
 and a versioned build manifest. No generated Markdown is written into source.
@@ -383,7 +436,8 @@ block fetching the search index when opening HTML through `file://`.
 Search requires JavaScript and native dialog support; other navigation works
 without either. Custom themes receive `search`, `search_script`, and
 `search_index_url` to integrate their own controls. The index is a JSON array
-of `{title, url, text}` records, with site-root-relative page and section URLs.
+of `{title, url, text}` records. Resolve each URL relative to `search.json`,
+including `./` for a directory-style homepage and `api/` for the API overview.
 
 ## Themes and plugins
 

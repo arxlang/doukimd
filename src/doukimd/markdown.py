@@ -5,7 +5,6 @@ title: Native API blocks and references in a CommonMark document.
 from __future__ import annotations
 
 import json
-import posixpath
 import re
 
 from html import escape
@@ -26,6 +25,7 @@ from doukimd.errors import BuildError
 from doukimd.indexes import ApiIndex, api_index
 from doukimd.models import ApiSymbol, Page, Settings
 from doukimd.references import resolve_symbol
+from doukimd.routing import api_destination, relative_public_url
 from doukimd.runtime import typechecked
 
 
@@ -395,7 +395,13 @@ def resolve_references(
         description: Planned output routes used to validate destinations.
     """
     api = api_index(inventory)
-    planned = routes.routes if isinstance(routes, ApiIndex) else routes
+    planned = (
+        routes.destinations
+        if isinstance(routes, ApiIndex)
+        else {
+            name: api_destination(path, name) for name, path in routes.items()
+        }
+    )
     for token in tokens:
         if token.children is None:
             continue
@@ -425,9 +431,7 @@ def resolve_references(
             link = Token('link_open', 'a', 1)
             link.attrSet(
                 'href',
-                posixpath.relpath(
-                    planned[identifier], posixpath.dirname(page.route) or '.'
-                ),
+                relative_public_url(page.entry, planned[identifier]),
             )
             label = Token('text', '', 0)
             label.content = api.symbols[identifier].name

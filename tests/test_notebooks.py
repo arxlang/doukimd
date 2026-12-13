@@ -433,3 +433,48 @@ def test_notebook_footnote_ids_and_page_metadata(project: Path) -> None:
         not item['url'].startswith('lesson.html')
         for item in json.loads(result.files['search.json'])
     )
+
+
+@typechecked
+def test_directory_notebook(example: Path) -> None:
+    """
+    title: Use the same directory targets for notebook cells, API and menus.
+    parameters:
+      example: Runnable site with generated API pages.
+    """
+    from doukimd.build import page_catalog
+
+    config = example / 'doukimd.yaml'
+    config.write_text(
+        config.read_text()
+        + """routing: {style: directory}
+navigation:
+  navbar:
+    - {title: Lesson, path: "guide/lesson.ipynb#result"}
+"""
+    )
+    (example / 'docs/index.md').write_text(
+        '[Lesson](guide/lesson.ipynb?v=1#result)'
+    )
+    notebook_file(
+        example,
+        [
+            markdown('## Result\n\n[Home](../index.md) {@api example.add}'),
+            code('raise RuntimeError("executed")', []),
+        ],
+        name='guide/lesson',
+    )
+    records = page_catalog(config)
+    lesson = next(p for p in records if p.kind == 'notebook')
+    assert lesson.source_key == 'guide/lesson.ipynb'
+    assert lesson.public_path == '/guide/lesson/'
+    result = compile_site(config)
+    home = result.files['index.html'].decode()
+    assert 'href="guide/lesson/?v=1#result"' in home
+    assert 'href="guide/lesson/#result"' in home
+    html = result.files['guide/lesson/index.html'].decode()
+    assert 'href="../../"' in html
+    assert 'href="../../api/python/example.add.html"' in html
+    assert 'guide/lesson/#result' in {
+        item['url'] for item in json.loads(result.files['search.json'])
+    }
