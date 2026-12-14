@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import shutil
 
+from importlib.metadata import EntryPoint
 from pathlib import Path
 
 import pytest
@@ -50,5 +51,32 @@ def example(tmp_path: Path) -> Path:
         tmp_path,
         dirs_exist_ok=True,
         ignore=shutil.ignore_patterns('build', '__pycache__'),
+    )
+    return tmp_path
+
+
+@pytest.fixture
+@typechecked
+def analytics(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """
+    title: Load the offline example through its Python entry point.
+    parameters:
+      tmp_path: Isolated site root.
+      monkeypatch: Restore discovery and the module search path.
+    returns: Path to the runnable dashboard project.
+    """
+    source = Path(__file__).parents[1] / 'examples/analytics'
+    shutil.copytree(
+        source,
+        tmp_path,
+        dirs_exist_ok=True,
+        ignore=shutil.ignore_patterns('build', 'dist', '.venv', '__pycache__'),
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    entry = EntryPoint(
+        'analytics', 'doukimd_analytics_demo', 'doukimd.plugins'
+    )
+    monkeypatch.setattr(
+        'doukimd.plugins.entry_points', lambda **kwargs: [entry]
     )
     return tmp_path

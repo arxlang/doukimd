@@ -1,0 +1,14 @@
+site:
+  title: Community dashboard
+project:
+  name: Analytics demo
+routing:
+  style: directory
+data:
+  snapshot: snapshot.json
+collections:
+  tracked:
+    include: [index.md, analytics/index.md]
+theme:
+  directory: theme
+plugins: [analytics]

@@ -648,3 +648,52 @@ def test_self_listing_is_literal(project: Path) -> None:
     )
     html = compile_site(config).files['index.html'].decode()
     assert 'href="index.html">Home</a> {{ missing }} Ada False False 0' in html
+
+
+@typechecked
+def test_dashboard_snapshot(
+    analytics: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    title: Resolve document and theme links from one snapshot per build.
+    parameters:
+      analytics: Offline dashboard project.
+      monkeypatch: Restore snapshot reads.
+    """
+    config = analytics / 'doukimd.yaml'
+    reads = []
+    read = Path.read_text
+
+    @typechecked
+    def observe(path: Path, encoding: str) -> str:
+        """
+        title: Count reads of the configured source.
+        parameters:
+          path: Requested input.
+          encoding: Source encoding.
+        returns: Unmodified file contents.
+        """
+        if path.name == 'snapshot.json':
+            reads.append(path)
+        return read(path, encoding=encoding)
+
+    monkeypatch.setattr(Path, 'read_text', observe)
+    assert len(page_catalog(config)) == 2
+    assert not reads
+    assert check_site(config).files == {}
+    assert len(reads) == 1
+    assert not (analytics / 'build').exists()
+    result = compile_site(config)
+    assert len(reads) == 2
+    assert result.page_count == 2
+    report = json.loads(result.files['analytics/data.json'])
+    assert (
+        report['total'] == sum(row['views'] for row in report['pages']) == 31
+    )
+    html = result.files['analytics/index.html'].decode()
+    assert f'Total views: {report["total"]}' in html
+    for row in report['pages']:
+        assert f'{row["title"]}</a> · {row["views"]}' in html
+    assert 'href="data.json" download' in html
+    assert 'href="data.json">Download JSON' in html
+    assert b'href="analytics/data.json">Download' in result.files['index.html']

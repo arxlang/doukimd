@@ -5,6 +5,7 @@ title: Load configuration and confine all project paths.
 from __future__ import annotations
 
 from pathlib import Path
+from types import MappingProxyType
 
 import yaml
 
@@ -160,3 +161,21 @@ def load_data(root: Path, config: Config) -> dict[str, object]:
         except (OSError, UnicodeError) as error:
             raise BuildError('metadata', str(error), path) from error
     return result
+
+
+@private
+@typechecked
+def freeze_metadata(value: object) -> object:
+    """
+    title: Snapshot nested JSON containers without sharing mutable values.
+    parameters:
+      value: Validated metadata value.
+    returns: Immutable scalar, tuple or read-only mapping.
+    """
+    if isinstance(value, dict):
+        return MappingProxyType(
+            {k: freeze_metadata(v) for k, v in value.items()}
+        )
+    if isinstance(value, list):
+        return tuple(freeze_metadata(item) for item in value)
+    return value

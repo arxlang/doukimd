@@ -1,0 +1,10 @@
+{% extends "page.html" %}
+{% block page_content %}
+  {{ super() }}
+  <ul>
+  {% for item in plugins.analytics.pages %}
+    <li><a href="{{ page_url(item.identity) }}">{{ item.title }}</a> · {{ item.views }}</li>
+  {% endfor %}
+  </ul>
+  <a href="{{ asset_url('analytics/data.json') }}" download>Save report</a>
+{% endblock %}

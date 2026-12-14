@@ -642,12 +642,62 @@ layout also loads `extra_scripts` in configuration order with `defer`.
 
 ### Plugins
 
-Explicitly enabled `plugins` are loaded from the `doukimd.plugins` Python
-entry-point group. Each entry point exposes an object with a
-`@doukimd.plugins.hookimpl` method named `doukimd_context(config)` returning
-a JSON-compatible mapping. Its values appear under `plugins.<plugin-name>`.
-Configuration order defines invocation order. Missing plugins, unsupported
-hooks, and invalid results fail the build. Plugins run trusted Python code.
+Enable installed Python entry points from the `doukimd.plugins` group by
+name, for example `plugins: [analytics]`. DoukiMD calls each provider once
+in configuration order during `check` or `build`. `page_catalog` runs no
+plugins. Missing or duplicate entry points and unsupported hooks fail the
+build.
+
+Choose exactly one hook per provider, decorated with
+`@doukimd.plugins.hookimpl`.
+
+- `doukimd_context(config)` returns a JSON-compatible dictionary. Existing
+  providers and callers of `plugin_context(config)` can keep using this API.
+- `doukimd_contribute(input)` returns a `PluginContribution`. Use this hook
+  when you need planned pages, configured data or generated files.
+
+Both expose their context under `plugins.<name>` in HTML and opt-in content
+templates. Context must contain only JSON values with string keys and finite
+numbers. A provider receives no other provider's context.
+
+`PluginInput` supplies isolated settings (`config`), the resolved project
+`root`, the immutable `catalog` and `collections`, and read-only configured
+`data`. The same page records appear in the catalog and collections. Data
+is loaded once per build. Derive related output from that snapshot.
+
+```python
+import json
+
+from doukimd.plugins import (
+    GeneratedArtifact, PluginContribution, PluginInput, hookimpl,
+)
+
+
+@hookimpl
+def doukimd_contribute(input: PluginInput) -> PluginContribution:
+    summary = {"pages": len(input.catalog)}
+    content = json.dumps(summary).encode("utf-8")
+    return PluginContribution(
+        context=summary,
+        artifacts=(GeneratedArtifact("reports/count.json", content),),
+    )
+```
+
+Use unescaped, site-relative POSIX paths and immutable bytes. DoukiMD
+registers files before resolving links, so `{{ asset_url("reports/count.json") }}`
+and ordinary document links can target them. All files share the output
+namespace with pages, copied assets, bundled resources and inventories.
+Conflicts and unsafe paths fail before publication.
+
+Plugins run trusted Python. Read inputs without modifying them and return
+files through the hook. Never write to live output. `check` discards generated
+bytes, while `build` stages them with the site, lists them in the manifest
+and retires stale files on the next successful build.
+
+To try the offline dashboard from a checkout, install both packages in a
+fresh environment with `python -m pip install . ./examples/analytics`. Run
+`doukimd build --config examples/analytics/doukimd.yaml`. The dashboard
+and `analytics/data.json` use the same validated counts from `snapshot.json`.
 
 ## Initial boundaries
 

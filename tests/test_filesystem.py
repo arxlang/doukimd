@@ -367,3 +367,33 @@ def test_theme_asset_symlink(project: Path) -> None:
         pytest.skip('Directory links are unavailable')
     with pytest.raises(BuildError, match='escapes'):
         compile_site(config)
+
+
+@pytest.mark.parametrize('failure', ['snapshot', 'template'])
+@typechecked
+def test_contribution_rollback(analytics: Path, failure: str) -> None:
+    """
+    title: Preserve the last site before and after staging a plugin artifact.
+    parameters:
+      analytics: Offline dashboard project.
+      failure: Phase to interrupt before publication.
+    """
+    config = analytics / 'doukimd.yaml'
+    previous = dict(build_site(config).files)
+    snapshot = analytics / 'snapshot.json'
+    if failure == 'snapshot':
+        snapshot.write_text(snapshot.read_text().replace('24', '-1'))
+        message = 'analytics: Invalid view count'
+    else:
+        snapshot.write_text(snapshot.read_text().replace('24', '100'))
+        (analytics / 'theme/dashboard.html').write_text('{{ missing }}')
+        message = 'theme'
+    with pytest.raises(BuildError, match=message):
+        build_site(config)
+    output = analytics / 'build'
+    assert {
+        path.relative_to(output).as_posix(): path.read_bytes()
+        for path in output.rglob('*')
+        if path.is_file()
+    } == previous
+    assert not list(analytics.glob('.doukimd-*'))

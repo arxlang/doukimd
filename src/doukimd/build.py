@@ -35,7 +35,12 @@ from typeguard import TypeCheckError
 from doukimd.api import collect_api
 from doukimd.assets import asset_url, copy_assets
 from doukimd.collections import build_collections
-from doukimd.config import load_config, load_data, project_path
+from doukimd.config import (
+    freeze_metadata,
+    load_config,
+    load_data,
+    project_path,
+)
 from doukimd.content import (
     ProjectLoader,
     discover_pages,
@@ -57,7 +62,11 @@ from doukimd.navigation import sidebar_for_page
 from doukimd.navigation_plan import NavigationPlan
 from doukimd.notebook_rendering import render_notebook
 from doukimd.output import PublishedFiles
-from doukimd.plugins import plugin_context
+from doukimd.plugins import (
+    CollectedContributions,
+    PluginInput,
+    collect_plugin_contributions,
+)
 from doukimd.routing import (
     canonical_url,
     check_output_routes,
@@ -322,24 +331,6 @@ def plan_site(config_path: Path) -> SitePlan:
 
 @private
 @typechecked
-def freeze_metadata(value: object) -> object:
-    """
-    title: Snapshot nested JSON containers without sharing mutable values.
-    parameters:
-      value: Validated metadata value.
-    returns: Immutable scalar, tuple or read-only mapping.
-    """
-    if isinstance(value, dict):
-        return MappingProxyType(
-            {k: freeze_metadata(v) for k, v in value.items()}
-        )
-    if isinstance(value, list):
-        return tuple(freeze_metadata(item) for item in value)
-    return value
-
-
-@private
-@typechecked
 def page_record(page: Page, base_url: str) -> PageRecord:
     """
     title: Detach one page from mutable build state.
@@ -412,8 +403,18 @@ def render_site(plan: SitePlan, emit: Callable[[str, bytes], None]) -> int:
     """
     root, config, api, site = plan.root, plan.config, plan.api, plan.site
     inventory, routes, pages = api.symbols, api.routes, site.pages
-    catalog = catalog_records(plan) if config.collections else ()
+    catalog = (
+        catalog_records(plan) if config.collections or config.plugins else ()
+    )
     collections = build_collections(config.collections, catalog)
+    site_data = load_data(root, config)
+    contributions = (
+        collect_plugin_contributions(
+            PluginInput(config, root, catalog, collections, site_data)
+        )
+        if config.plugins
+        else CollectedContributions({}, ())
+    )
     loaders: list[BaseLoader] = []
     if config.theme.bundled:
         loaders.append(PackageLoader('doukimd', 'themes/default'))
@@ -435,19 +436,24 @@ def render_site(plan: SitePlan, emit: Callable[[str, bytes], None]) -> int:
         bundled.pop('search.js', None)
     output_routes = [
         *assets,
+        *(item.path for item in contributions.artifacts),
         *bundled,
         *by_route,
         *(['search.json'] if config.search.enabled else []),
         'symbols.json',
     ]
     check_output_routes([*output_routes, MANIFEST])
+    # Merge only after validation so a duplicate cannot hide an earlier file.
+    assets.update(
+        (item.path, item.content) for item in contributions.artifacts
+    )
     context: dict[str, object] = {
         'site': config.site.model_dump(),
         'collections': collections,
         'project': config.project.model_dump(),
         'theme': config.theme.model_dump(),
         'palettes': list(palette_colors()) if config.theme.bundled else [],
-        'data': load_data(root, config),
+        'data': site_data,
         'api': {
             name: {
                 'name': item.name,
@@ -470,7 +476,7 @@ def render_site(plan: SitePlan, emit: Callable[[str, bytes], None]) -> int:
             }
             for name, item in inventory.items()
         },
-        'plugins': plugin_context(config),
+        'plugins': contributions.context,
         'build': {'format': 'html'},
         'search': config.search.model_dump(),
     }
