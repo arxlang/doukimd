@@ -5,6 +5,7 @@ title: Cross-phase build and template contracts.
 from __future__ import annotations
 
 import json
+import xml.etree.ElementTree as ET
 
 from dataclasses import FrozenInstanceError
 from pathlib import Path
@@ -602,6 +603,12 @@ def test_collection_example() -> None:
     root = Path(__file__).parents[1] / 'examples/collections'
     result = compile_site(root / 'doukimd.yaml')
     assert result.page_count == 6
+    rss = ET.fromstring(result.files['feed.xml'])
+    assert [item.text for item in rss.findall('channel/item/guid')] == [
+        f'https://example.org/club/blog/{slug}/'
+        for slug in ('moon', 'observing', 'stars')
+    ]
+    assert len(ET.fromstring(result.files['sitemap.xml'])) == 6
     home = result.files['index.html'].decode()
     recent = home.split('id="recent-articles"')[1].split('</ul>')[0]
     assert recent.index('blog/moon/') < recent.index('blog/observing/')

@@ -1002,3 +1002,77 @@ def test_community_theme(project: Path) -> None:
         'search.json',
         '.doukimd-manifest.json',
     }
+
+
+@typechecked
+def test_social_metadata(project: Path) -> None:
+    """
+    title: Resolve the same escaped metadata for bundled and custom themes.
+    parameters:
+      project: Temporary project with a deployment prefix.
+    """
+    config = configure(
+        project,
+        {
+            'site': {
+                'title': 'Home',
+                'description': 'Default',
+                'lang': 'pt',
+                'base_url': 'https://example.org/base',
+                'image': 'https://static.example.org/social.jpg',
+            },
+            'collections': {'all': {}},
+            'feeds': [{'collection': 'all', 'output': 'docs.xml'}],
+        },
+    )
+    docs = project / 'docs'
+    (docs / 'assets').mkdir()
+    (docs / 'assets/card #1.jpg').write_bytes(b'image')
+    (docs / 'index.md').write_text(
+        '---\nmeta: {date: "2024-01-03"}\n---\n# Home'
+    )
+    (docs / 'news.md').write_text("""---
+title: "R&D"
+meta:
+  date: "2024-01-05"
+  updated: "2024-04-12"
+  description: 'Reports <today>'
+  lang: en-GB
+  image: "assets/card #1.jpg"
+---
+# News
+""")
+    files = compile_site(config).files
+    home = files['index.html'].decode()
+    assert '<html lang="pt"' in home
+    assert 'name="description" content="Default"' in home
+    assert 'content="https://static.example.org/social.jpg"' in home
+    news = files['news.html'].decode()
+    image = 'https://example.org/base/assets/card%20%231.jpg'
+    assert '<html lang="en-GB"' in news
+    assert 'property="og:title" content="R&amp;D"' in news
+    assert 'name="description" content="Reports &lt;today&gt;"' in news
+    assert 'property="og:description" content="Reports &lt;today&gt;"' in news
+    assert 'property="article:modified_time" content="2024-04-12"' in news
+    assert f'property="og:image" content="{image}"' in news
+    (project / 'theme').mkdir()
+    (project / 'theme/page.html').write_text(
+        '{{ page.lang }} {{ page.title }} {{ page.description }} '
+        '{{ page.image_url }} {{ page.canonical_url }} {{ page.updated }} '
+        '{{ feeds[0].href }}'
+    )
+    configure(
+        project,
+        {
+            'theme': {
+                'directory': 'theme',
+                'framework': 'none',
+                'bundled': False,
+            }
+        },
+    )
+    assert compile_site(config).files['news.html'].decode() == (
+        f'en-GB R&amp;D Reports &lt;today&gt; {image} '
+        'https://example.org/base/news.html 2024-04-12 '
+        'https://example.org/base/docs.xml'
+    )

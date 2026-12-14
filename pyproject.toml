@@ -23,6 +23,7 @@ dependencies = [
   "Pygments>=2.18,<3",
   "PyYAML>=6,<7",
   "typeguard>=4.4,<5",
+  "tzdata>=2024.1",
 ]
 
 [project.scripts]

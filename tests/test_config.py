@@ -56,6 +56,9 @@ def test_invalid_yaml(text: str, tmp_path: Path) -> None:
         'api:\n  generate_pages: "false"',
         'plugins: [test, test]',
         'routing: {style: path}',
+        'sitemap: {enabled: true}',
+        'collections: {news: {}}\nfeeds: [{collection: news, output: x}]',
+        'git_metadata: {creation: true}',
         'collections: {"": {}}',
         'collections: {posts: {include: ["../outside/**"]}}',
         'collections: {posts: {exclude: ["/drafts/**"]}}',
@@ -165,3 +168,35 @@ def test_runtime_checks_all_collection_items() -> None:
         read_yaml(42, Path('test.yaml'))  # type: ignore[arg-type]
     with pytest.raises(ValidationError):
         Page('index.html', 42, '', PageSettings())  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    'feed',
+    [
+        'collection: missing, output: rss.xml',
+        'output: ../escape.xml',
+        'output: con.txt',
+        'output: feed.xml, limit: 0',
+        'output: feed.xml, format: json',
+        'output: feed.xml, timezone: Invalid/Location',
+        'output: feed.xml, time: "25:00"',
+        'output: feed.xml, date_field: title',
+    ],
+)
+@typechecked
+def test_invalid_feed(project: Path, feed: str) -> None:
+    """
+    title: Validate feed declarations even for empty collections.
+    parameters:
+      project: Temporary project.
+      feed: Invalid output declaration.
+    """
+    config = project / 'doukimd.yaml'
+    prefix = '' if feed.startswith('collection:') else 'collection: news, '
+    config.write_text(
+        'site: {title: Test, base_url: "https://example.org"}\n'
+        'project: {name: Test}\ncollections: {news: {include: []}}\n'
+        f'feeds: [{{{prefix}{feed}}}]\n'
+    )
+    with pytest.raises(BuildError, match='config'):
+        load_config(config)

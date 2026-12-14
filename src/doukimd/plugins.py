@@ -4,8 +4,6 @@ title: Collect namespaced context and managed artifacts from enabled plugins.
 
 from __future__ import annotations
 
-import re
-
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from importlib.metadata import entry_points
@@ -21,7 +19,7 @@ from typeguard import TypeCheckError
 from doukimd.config import freeze_metadata
 from doukimd.errors import BuildError
 from doukimd.models import Config, PageRecord
-from doukimd.routing import safe_key
+from doukimd.routing import validate_artifact_path
 from doukimd.runtime import typechecked
 
 hookspec = pluggy.HookspecMarker('doukimd')
@@ -79,16 +77,7 @@ class GeneratedArtifact:
         """
         title: Require a portable path and immutable bytes on every platform.
         """
-        if not safe_key(self.path) or any(
-            part.endswith((' ', '.'))
-            or re.search(r'[<>?"*|\ud800-\udfff]', part)
-            or re.fullmatch(
-                r'CON|CONIN\$|CONOUT\$|PRN|AUX|NUL|(?:COM|LPT)[1-9¹²³]',
-                part.split('.')[0].rstrip().upper(),
-            )
-            for part in self.path.split('/')
-        ):
-            raise ValueError(f'Unsafe artifact path: {self.path!r}')
+        validate_artifact_path(self.path)
         if not isinstance(self.content, bytes):
             raise TypeError('Artifact content must be bytes')
 

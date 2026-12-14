@@ -62,7 +62,7 @@
         </ul>
         {% endmacro %}
 <!doctype html>
-<html lang="en" data-color-mode="{{ theme.color_mode }}" data-bs-theme="{{ 'light' if theme.color_mode == 'auto' else theme.color_mode }}" data-preference-key="doukimd:{{ project.name }}:color-mode" data-palette="{{ theme.palette }}" data-palettes="{{ palettes | join(',') }}">
+<html lang="{{ page.lang }}" data-color-mode="{{ theme.color_mode }}" data-bs-theme="{{ 'light' if theme.color_mode == 'auto' else theme.color_mode }}" data-preference-key="doukimd:{{ project.name }}:color-mode" data-palette="{{ theme.palette }}" data-palettes="{{ palettes | join(',') }}">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -77,7 +77,15 @@
     {% endif %}
     <link rel="stylesheet" href="{{ stylesheet }}">
     {% for url in extra_stylesheets %}<link rel="stylesheet" href="{{ url }}">{% endfor %}
-    {% if site.description %}<meta name="description" content="{{ site.description }}">{% endif %}
+    <meta property="og:title" content="{{ page.title }}">
+    {% if page.description %}<meta name="description" content="{{ page.description }}">
+    <meta property="og:description" content="{{ page.description }}">{% endif %}
+    {% if page.canonical_url %}<link rel="canonical" href="{{ page.canonical_url }}">
+    <meta property="og:url" content="{{ page.canonical_url }}">{% endif %}
+    {% if page.image_url %}<meta property="og:image" content="{{ page.image_url }}">{% endif %}
+    {% if page.updated %}<meta property="article:modified_time" content="{{ page.updated }}">{% endif %}
+    {% for feed in feeds %}<link rel="alternate" type="{{ feed.type }}" title="{{ feed.title }}" href="{{ feed.href }}">
+    {% endfor %}
     {% if favicon_url %}<link rel="icon" href="{{ favicon_url }}">{% endif %}
     {% block head %}{% endblock %}
   </head>

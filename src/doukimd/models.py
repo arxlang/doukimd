@@ -41,6 +41,8 @@ class SiteSettings(Settings):
         description: Public base URL used for site links.
       description:
         description: Human-readable description of the site or entry.
+      lang: Default language for pages and feeds.
+      image: Default social preview asset or HTTP URL.
       logo:
         description: Docs-relative path to the site logo.
       logo_alt:
@@ -52,6 +54,8 @@ class SiteSettings(Settings):
     title: str
     base_url: str = ''
     description: str = ''
+    lang: str = Field(default='en', pattern=r'^[a-zA-Z]+(-[a-zA-Z0-9]+)*$')
+    image: str | None = None
     logo: str | None = None
     logo_alt: str = ''
     favicon: str | None = None
@@ -315,12 +319,70 @@ class CollectionSettings(ContentSettings):
 
 
 @public
+class FeedSettings(Settings):
+    """
+    title: Publish a bounded selection in collection order.
+    attributes:
+      collection: Configured collection name.
+      output: Site-relative XML destination.
+      format: Syndication protocol.
+      limit: Maximum number of entries.
+      title: Feed title, defaulting to the site title.
+      description: Feed summary, defaulting to the site description.
+      date_field: Metadata key supplying the item date.
+      timezone: IANA time zone for calendar dates.
+      time: Local clock time for calendar dates.
+      url_parameters: Query parameters applied only to reader links.
+    """
+
+    collection: str = Field(min_length=1)
+    output: str
+    format: Literal['rss', 'atom'] = 'rss'
+    limit: int = Field(default=20, ge=1)
+    title: str | None = Field(default=None, pattern=r'\S')
+    description: str | None = None
+    date_field: Literal['date', 'updated'] = 'date'
+    timezone: str = 'UTC'
+    time: str = Field(default='00:00', pattern=r'^([01]\d|2[0-3]):[0-5]\d$')
+    url_parameters: dict[str, str] = Field(default_factory=dict)
+
+
+@public
+class SitemapSettings(Settings):
+    """
+    title: List canonical pages in an XML sitemap.
+    attributes:
+      enabled: Generate the sitemap during the managed build.
+      output: Site-relative XML destination.
+    """
+
+    enabled: bool = False
+    output: str = 'sitemap.xml'
+
+
+@public
+class GitMetadataSettings(Settings):
+    """
+    title: Supply missing dates from local revision history.
+    attributes:
+      enabled: Fill missing modification dates.
+      creation: Also fill missing publication dates from file additions.
+    """
+
+    enabled: bool = False
+    creation: bool = False
+
+
+@public
 class Config(Settings):
     """
     title: Version one project configuration.
     attributes:
       routing: Authored page URL policy.
       content: Documentation source selection.
+      feeds: Syndication outputs in discovery order.
+      sitemap: Canonical page inventory.
+      git_metadata: Optional local revision dates.
       collections: Named subsets of the authored page catalog.
       schema_version:
         description: Configuration schema revision.
@@ -353,6 +415,11 @@ class Config(Settings):
     routing: RoutingSettings = Field(default_factory=RoutingSettings)
     content: ContentSettings = Field(default_factory=ContentSettings)
     collections: dict[str, CollectionSettings] = Field(default_factory=dict)
+    feeds: list[FeedSettings] = Field(default_factory=list)
+    sitemap: SitemapSettings = Field(default_factory=SitemapSettings)
+    git_metadata: GitMetadataSettings = Field(
+        default_factory=GitMetadataSettings
+    )
     schema_version: Literal[1] = 1
     site: SiteSettings
     project: ProjectSettings
@@ -378,6 +445,7 @@ class PageSettings(Settings):
       render:
         description: Whether the page body uses Markdown alone or enabled
           Jinja.
+      origin: Project-relative original source for prepared content.
       meta:
         description: Literal page metadata exposed to templates.
       api_source:
@@ -401,6 +469,7 @@ class PageSettings(Settings):
 
     title: str | None = None
     render: Literal['markdown', 'jinja'] = 'markdown'
+    origin: str | None = None
     meta: dict[str, JsonValue] = Field(default_factory=dict)
     api_source: str | None = None
     layout: Literal['docs', 'full', 'landing'] = 'docs'
@@ -515,6 +584,7 @@ class PageRecord:
       public_path: Encoded site-local path without a deployment prefix.
       canonical_url: Absolute URL when a site base URL is configured.
       meta: Recursively immutable page metadata.
+      origin: Optional project-relative original source for revision history.
       symbol: Source-qualified API declaration identifier, if any.
     """
 
@@ -527,6 +597,7 @@ class PageRecord:
     canonical_url: str | None
     meta: Mapping[str, object]
     symbol: str | None
+    origin: str | None = None
 
 
 @public
