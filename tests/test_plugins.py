@@ -338,6 +338,8 @@ def test_unsafe_artifacts(path: str) -> None:
         'symbols.json',
         MANIFEST,
         'reports/data.json',
+        'FEED.xml',
+        'sitemap.xml',
         'REPORTS/data.JSON',
         'reports',
         'reports/data.json/x',
@@ -356,7 +358,13 @@ def test_artifact_collisions(
     """
     config = example / 'doukimd.yaml'
     config.write_text(
-        config.read_text() + 'plugins: [first, second]\n'
+        config.read_text().replace(
+            'site:', 'site:\n  base_url: https://example.org'
+        )
+        + 'plugins: [first, second]\n'
+        'collections: {pages: {}}\n'
+        'feeds: [{collection: pages, output: feed.xml}]\n'
+        'sitemap: {enabled: true}\n'
         'theme: {directory: theme, assets: [style.css]}\n'
     )
     (example / 'theme').mkdir()

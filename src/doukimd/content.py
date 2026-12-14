@@ -33,6 +33,7 @@ from doukimd.routing import (
     canonical_url,
     plan_authored_route,
     relative_public_url,
+    safe_key,
     selects_source,
 )
 from doukimd.runtime import typechecked
@@ -164,6 +165,21 @@ def discover_pages(root: Path, config: Config) -> list[Page]:
             except (OSError, UnicodeError) as error:
                 raise BuildError('discovery', str(error), path) from error
             settings, text = split_front_matter(text, path)
+        if settings.origin is not None:
+            if not safe_key(settings.origin):
+                raise BuildError('metadata', 'Invalid origin path', path)
+            origin = project_path(root, settings.origin)
+            if not origin.is_file() or origin.is_relative_to(
+                project_path(root, config.output_dir)
+            ):
+                raise BuildError(
+                    'metadata',
+                    'Expected an existing source outside output for origin',
+                    path,
+                )
+            settings = settings.model_copy(
+                update={'origin': origin.relative_to(root).as_posix()}
+            )
         body = text
         title = settings.title
         if title is None:

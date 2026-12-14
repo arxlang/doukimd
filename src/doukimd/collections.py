@@ -20,6 +20,27 @@ from doukimd.runtime import typechecked
 
 @private
 @typechecked
+def calendar_day(value: object, phase: str, label: str) -> date:
+    """
+    title: Require quoted, canonical ISO calendar dates.
+    parameters:
+      value: Metadata value.
+      phase: Consumer requesting the date.
+      label: Page and field for diagnostics.
+    returns: Validated day without an inferred time.
+    """
+    if isinstance(value, str):
+        try:
+            day = date.fromisoformat(value)
+            if day.isoformat() == value:
+                return day
+        except ValueError:
+            pass
+    raise BuildError(phase, f'{label} requires a quoted YYYY-MM-DD date')
+
+
+@private
+@typechecked
 def sort_value(name: str, field: str, page: PageRecord) -> str | int | float:
     """
     title: Check only the field used by this collection.
@@ -38,17 +59,7 @@ def sort_value(name: str, field: str, page: PageRecord) -> str | int | float:
     else:
         raise BuildError('collections', f'{label} is missing')
     if key in {'date', 'updated'}:
-        try:
-            if (
-                isinstance(value, str)
-                and date.fromisoformat(value).isoformat() == value
-            ):
-                return value
-        except ValueError:
-            pass
-        raise BuildError(
-            'collections', f'{label} requires a quoted YYYY-MM-DD date'
-        )
+        return calendar_day(value, 'collections', label).isoformat()
     if isinstance(value, str) and value.strip():
         return value
     if key in {'lang', 'description', 'image'}:

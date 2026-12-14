@@ -35,6 +35,28 @@ def safe_key(key: str) -> bool:
 
 @private
 @typechecked
+def validate_artifact_path(path: str) -> None:
+    """
+    title: Reject unsafe components in a generated output path.
+    parameters:
+      path: Unescaped site-relative destination.
+    raises:
+      ValueError: The path is unsafe or nonportable.
+    """
+    if not safe_key(path) or any(
+        part.endswith((' ', '.'))
+        or re.search(r'[<>?"*|\ud800-\udfff]', part)
+        or re.fullmatch(
+            r'CON|CONIN\$|CONOUT\$|PRN|AUX|NUL|(?:COM|LPT)[1-9¹²³]',
+            part.split('.')[0].rstrip().upper(),
+        )
+        for part in path.split('/')
+    ):
+        raise ValueError(f'Unsafe artifact path: {path!r}')
+
+
+@private
+@typechecked
 def matches_source(key: str, pattern: str) -> bool:
     """
     title: Match case-sensitive POSIX components with recursive globstars.

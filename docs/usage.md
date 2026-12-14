@@ -452,6 +452,60 @@ example. Its blog filters and paginates in the browser. All articles remain
 visible without JavaScript. The same notebook also appears in a tutorial
 sequence ordered by lesson number.
 
+### Publish a collection
+
+With an absolute `site.base_url`, add feeds to the collections example.
+Each feed takes the first `limit` members in collection order (20 by default).
+Use a separate collection sorted by `meta.updated` and set
+`date_field: updated` for a revision feed.
+
+```yaml
+feeds:
+  - collection: posts
+    output: news.xml
+    timezone: Europe/Paris
+    time: "09:30"
+    url_parameters: {utm_source: newsletter}
+  - collection: posts
+    format: atom
+    output: atom.xml
+sitemap:
+  enabled: true
+```
+
+RSS GUIDs, Atom entry IDs and sitemap locations use canonical URLs.
+Only reader links carry tracking parameters. Each selected item needs a
+`meta.date` by default. Dates use midnight UTC unless you supply a local
+time and IANA zone. A missing clock hour fails validation and a repeated
+hour uses its first occurrence. Atom uses `meta.updated` when present and
+needs at least one dated item for the feed timestamp.
+
+Supply `meta.description` for an exact summary. Otherwise the feed uses up
+to 160 characters of visible body text before a rendered `<!-- more -->`
+comment. The sitemap includes all planned pages, even with `search: false`.
+Link to these files with ordinary document links or `asset_url`.
+
+HTML themes receive `feeds` with `href`, `type` and `title` for discovery.
+The default theme uses `page.title`, `page.description`, `page.lang`,
+`page.canonical_url`, `page.image_url` and `page.updated` for page and
+Open Graph metadata. Page metadata overrides `site.description`, `site.lang`
+and `site.image`. Local previews use the asset registry and become absolute
+when the site has a base URL.
+
+### Revision history and converted sources
+
+Set `git_metadata: {enabled: true}` to fill missing `meta.updated` dates
+before collection sorting. Add `creation: true` to fill missing `meta.date`
+from the addition of the current path. Both use UTC commit days. Authored
+values take precedence. Use a full local checkout. Shallow repositories,
+untracked files and unavailable history leave dates absent. Builds never
+fetch Git history or substitute the build time.
+
+For a converted page, set `origin: papers/study.qmd` alongside `title` in
+front matter. The original must be an existing project-relative file outside
+the output directory. The catalog exposes this path as `record.origin`.
+Only history lookup changes. The discovered page keeps its identity and URL.
+
 ## Notebooks
 
 Version 4 Jupyter notebooks are discovered alongside Markdown. A notebook

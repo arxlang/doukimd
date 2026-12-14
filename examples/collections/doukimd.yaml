@@ -16,6 +16,16 @@ collections:
     include: ["tutorials/**", "blog/observing/**"]
     sort:
       field: meta.lesson
+feeds:
+  - collection: posts
+    output: feed.xml
+    timezone: Europe/Paris
+    time: "09:30"
+  - collection: posts
+    format: atom
+    output: atom.xml
+sitemap:
+  enabled: true
 theme:
   directory: theme
   assets: [listing.js, images/**]

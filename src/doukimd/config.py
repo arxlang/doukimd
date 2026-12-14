@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import MappingProxyType
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 
@@ -14,7 +15,7 @@ from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from doukimd.errors import BuildError
 from doukimd.models import Config
-from doukimd.routing import safe_key, valid_base_url
+from doukimd.routing import safe_key, valid_base_url, validate_artifact_path
 from doukimd.runtime import typechecked
 
 JSON_MAPPING = TypeAdapter(dict[str, JsonValue])
@@ -123,6 +124,25 @@ def load_config(path: Path) -> Config:
         )
     if not valid_base_url(config.site.base_url):
         raise BuildError('config', 'Invalid site.base_url', path)
+    if (config.feeds or config.sitemap.enabled) and not config.site.base_url:
+        raise BuildError('config', 'Publishing requires site.base_url', path)
+    if config.git_metadata.creation and not config.git_metadata.enabled:
+        raise BuildError(
+            'config', 'Creation dates require git_metadata.enabled', path
+        )
+    try:
+        validate_artifact_path(config.sitemap.output)
+        for feed in config.feeds:
+            if feed.collection not in config.collections:
+                raise BuildError(
+                    'config',
+                    f'Unknown feed collection: {feed.collection}',
+                    path,
+                )
+            validate_artifact_path(feed.output)
+            ZoneInfo(feed.timezone)
+    except (ValueError, ZoneInfoNotFoundError) as error:
+        raise BuildError('config', str(error), path) from error
     selections = {'content': config.content}
     for name, collection in config.collections.items():
         if not name.strip():

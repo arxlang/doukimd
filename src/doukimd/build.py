@@ -49,6 +49,7 @@ from doukimd.content import (
     plan_pages,
 )
 from doukimd.errors import BuildError
+from doukimd.git_metadata import enrich_page_metadata
 from doukimd.html import process_html
 from doukimd.indexes import ApiIndex, SiteIndex
 from doukimd.markdown import (
@@ -67,6 +68,12 @@ from doukimd.plugins import (
     PluginInput,
     collect_plugin_contributions,
 )
+from doukimd.publishing import (
+    feed_links,
+    generate_feeds,
+    generate_sitemap,
+    page_metadata,
+)
 from doukimd.routing import (
     canonical_url,
     check_output_routes,
@@ -74,7 +81,7 @@ from doukimd.routing import (
     relative_public_url,
 )
 from doukimd.runtime import typechecked
-from doukimd.search import search_records
+from doukimd.search import html_text, search_records
 from doukimd.template_urls import TemplateURLs
 from doukimd.theme import NavigationFragments, palette_colors, theme_assets
 
@@ -308,7 +315,9 @@ def plan_site(config_path: Path) -> SitePlan:
     root = config_path.parent
     config = load_config(config_path)
     inventory = collect_api(root, config)
-    pages = discover_pages(root, config)
+    pages = enrich_page_metadata(
+        root, discover_pages(root, config), config.git_metadata
+    )
     source_names = {source.name for source in config.api.sources}
     for page in pages:
         if (
@@ -357,6 +366,7 @@ def page_record(page: Page, base_url: str) -> PageRecord:
             {k: freeze_metadata(v) for k, v in page.settings.meta.items()}
         ),
         page.symbol,
+        page.settings.origin,
     )
 
 
@@ -404,7 +414,9 @@ def render_site(plan: SitePlan, emit: Callable[[str, bytes], None]) -> int:
     root, config, api, site = plan.root, plan.config, plan.api, plan.site
     inventory, routes, pages = api.symbols, api.routes, site.pages
     catalog = (
-        catalog_records(plan) if config.collections or config.plugins else ()
+        catalog_records(plan)
+        if config.collections or config.plugins or config.sitemap.enabled
+        else ()
     )
     collections = build_collections(config.collections, catalog)
     site_data = load_data(root, config)
@@ -415,6 +427,10 @@ def render_site(plan: SitePlan, emit: Callable[[str, bytes], None]) -> int:
         if config.plugins
         else CollectedContributions({}, ())
     )
+    sitemap = generate_sitemap(config.sitemap, catalog)
+    artifacts = list(contributions.artifacts)
+    if sitemap is not None:
+        artifacts.append(sitemap)
     loaders: list[BaseLoader] = []
     if config.theme.bundled:
         loaders.append(PackageLoader('doukimd', 'themes/default'))
@@ -429,14 +445,15 @@ def render_site(plan: SitePlan, emit: Callable[[str, bytes], None]) -> int:
         autoescape=True,
     )
     environment.globals['navigation_fragment'] = NavigationFragments().render
-    assets = copy_assets(root, config)
+    copied = copy_assets(root, config)
     by_route = site.by_route
     bundled = theme_assets(config.theme)
     if not config.search.enabled:
         bundled.pop('search.js', None)
     output_routes = [
-        *assets,
-        *(item.path for item in contributions.artifacts),
+        *copied,
+        *(item.path for item in artifacts),
+        *(feed.output for feed in config.feeds),
         *bundled,
         *by_route,
         *(['search.json'] if config.search.enabled else []),
@@ -444,11 +461,12 @@ def render_site(plan: SitePlan, emit: Callable[[str, bytes], None]) -> int:
     ]
     check_output_routes([*output_routes, MANIFEST])
     # Merge only after validation so a duplicate cannot hide an earlier file.
-    assets.update(
-        (item.path, item.content) for item in contributions.artifacts
-    )
+    copied.update((item.path, item.content) for item in artifacts)
+    # Feed bytes depend on excerpts, but links need their paths now.
+    assets = set(copied) | {feed.output for feed in config.feeds}
     context: dict[str, object] = {
         'site': config.site.model_dump(),
+        'feeds': feed_links(config.feeds, config.site),
         'collections': collections,
         'project': config.project.model_dump(),
         'theme': config.theme.model_dump(),
@@ -514,12 +532,26 @@ def render_site(plan: SitePlan, emit: Callable[[str, bytes], None]) -> int:
             urls.body_assets,
         )
     navigation = NavigationPlan(site, api, config)
-    for route, data in (*assets.items(), *bundled.items()):
+    for route, data in (*copied.items(), *bundled.items()):
         emit(route, data)
+    excerpts = {
+        record.identity: ''
+        for feed in config.feeds
+        for record in collections[feed.collection][: feed.limit]
+        if 'description' not in record.meta
+    }
     search: list[dict[str, str]] = []
     for page in pages:
         tokens, urls = documents.pop(page.route)
         content = parser.renderer.render(tokens, parser.options, {})
+        if page.entry.identity in excerpts:
+            # Markdown can escape the marker when raw HTML is disabled.
+            marker = '<!-- more -->'
+            visible = html_text(content.partition(marker)[0])
+            text = visible.partition(marker)[0].rstrip()
+            excerpts[page.entry.identity] = (
+                text if len(text) <= 160 else text[:157] + '...'
+            )
         relative = posixpath.dirname(page.route) or '.'
         nav = navigation.navigation(page)
         navbar = navigation.header(page)
@@ -545,6 +577,7 @@ def render_site(plan: SitePlan, emit: Callable[[str, bytes], None]) -> int:
                 asset_url=urls.asset_url,
                 page={
                     **page_context(page, config),
+                    **page_metadata(page, config.site, urls),
                     'kind': (
                         inventory[page.symbol].kind if page.symbol else None
                     ),
@@ -603,6 +636,10 @@ def render_site(plan: SitePlan, emit: Callable[[str, bytes], None]) -> int:
         del html
         if config.search.enabled:
             search.extend(search_records(page, tokens))
+    for artifact in generate_feeds(
+        config.feeds, collections, config.site, excerpts
+    ):
+        emit(artifact.path, artifact.content)
     if config.search.enabled:
         emit(
             'search.json',
