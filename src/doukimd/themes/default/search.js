@@ -31,17 +31,23 @@
           return response.json();
         }).then((data) => {
           if (!Array.isArray(data)) throw new Error("Invalid search index");
-          return data.map((item) => {
-            if (!item || ![item.title, item.url, item.text].every((value) => typeof value === "string") ||
-                item.url.startsWith("/") || /^[a-z][a-z\d+.-]*:/i.test(item.url)) {
+          const items = data.map((item) => {
+            if (!item || (item.schema_version !== undefined && item.schema_version !== 1) ||
+                ![item.title, item.url, item.text].every((value) => typeof value === "string") ||
+                !item.url || item.url.startsWith("/") || /[\\\s]|%2f|%5c/i.test(item.url.split("#")[0]) ||
+                /^[a-z][a-z\d+.-]*:/i.test(item.url)) {
               throw new Error("Invalid search record");
             }
             const url = new URL(item.url, baseURL);
             if (url.origin !== baseURL.origin || !url.pathname.startsWith(baseURL.pathname)) {
               throw new Error("Search record escapes site");
             }
-            return { ...item, href: url.href, name: normalize(item.title), body: normalize(item.text) };
+            return { ...item, href: url.href };
           });
+          // Optional theme rankers return positions, never markup or destinations.
+          const rank = dialog.doukimdSearchIndex
+            ? dialog.doukimdSearchIndex(items) : simpleIndex(items);
+          return { items, rank };
         }).catch((error) => { pending = undefined; throw error; });
       }
       return pending;
@@ -53,8 +59,9 @@
       return (start ? "…" : "") + text.slice(start, start + 180) +
         (text.length > start + 180 ? "…" : "");
     };
-    const render = (items, words) => {
-      const ranked = items.map((item) => {
+    const simpleIndex = (items) => {
+      const fields = items.map(({ title, text }) => ({ name: normalize(title), body: normalize(text) }));
+      return (words) => fields.map((item, index) => {
         let score = 0;
         for (const word of words) {
           if (item.name.includes(word)) score += 12;
@@ -62,19 +69,22 @@
           else return null;
         }
         if (item.name === words.join(" ")) score += 20;
-        return { item, score };
+        return { index, score };
       }).filter(Boolean).sort((left, right) => right.score - left.score ||
-        (left.item.url < right.item.url ? -1 : left.item.url > right.item.url ? 1 : 0));
+        (items[left.index].url < items[right.index].url ? -1 :
+          items[left.index].url > items[right.index].url ? 1 : 0)).map(({ index }) => index);
+    };
+    const render = ({ items, rank }, words) => {
       // Keep the most relevant section for each page, avoiding repeated hits.
       const pages = new Set();
-      const matches = ranked.filter(({ item }) => {
+      const matches = rank(words).map((index) => items[index]).filter((item) => {
         const page = item.href.split("#")[0];
         if (pages.has(page)) return false;
         pages.add(page);
         return true;
       });
       clear();
-      for (const { item } of matches.slice(0, limit)) {
+      for (const item of matches.slice(0, limit)) {
         const row = document.createElement("li");
         const link = document.createElement("a");
         link.href = item.href;
@@ -98,8 +108,8 @@
       clear();
       message("Searching…", true);
       try {
-        const items = await load();
-        if (current === generation && dialog.open) render(items, words);
+        const index = await load();
+        if (current === generation && dialog.open) render(index, words);
       } catch (_) {
         if (current !== generation || !dialog.open) return;
         clear();

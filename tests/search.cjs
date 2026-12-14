@@ -1,6 +1,7 @@
 // DOM contract checks for the shipped search UI; no npm dependencies.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const { join } = require("node:path");
 const vm = require("node:vm");
 const { test } = require("node:test");
 const source = fs.readFileSync(process.argv[2], "utf8");
@@ -69,7 +70,9 @@ function browser(options = {}) {
     setTimeout: (fn) => { timers.set(fn, fn); return fn; },
     clearTimeout: (fn) => timers.delete(fn),
   };
-  vm.runInNewContext(source, context);
+  vm.createContext(context);
+  vm.runInContext(source, context);
+  for (const script of options.scripts || []) vm.runInContext(script, context);
   events.get("DOMContentLoaded")();
   const key = (value, target, modifiers = {}) => {
     const event = { key: value, target, preventDefault() { this.prevented = true; }, ...modifiers };
@@ -184,7 +187,7 @@ test("text-only results and rejection of invalid or escaping index records", asy
   b.open();
   await b.query("needle");
   assert.equal(b.links()[0].textContent, '<img onerror="bad()">');
-  for (const url of ["javascript:bad()", "https://other.example/", "../outside.html", "/outside.html"]) {
+  for (const url of ["javascript:bad()", "https://other.example/", "../outside.html", "/outside.html", "%2e%2e/outside", "..%2Foutside", "..\\outside"]) {
     const unsafe = browser({ records: [{ title: "Needle", url, text: "needle" }] });
     unsafe.open();
     await unsafe.query("needle");
@@ -207,3 +210,55 @@ test("result limits and absent or unsupported controls", async () => {
   const unsupported = browser({ unsupported: true });
   assert.equal(unsupported.ids["search-open"].hidden, true);
 });
+
+test("unsupported record versions fail closed", async () => {
+  const b = browser({ records: [{ schema_version: 2, title: "New", url: "./", text: "needle" }] });
+  b.open();
+  await b.query("needle");
+  assert.match(b.status(), /unavailable/);
+});
+
+test("a theme can rank records once loaded while the dialog owns links and text", async () => {
+  const b = browser({
+    scripts: [`
+      const dialog = document.getElementById("search-dialog");
+      dialog.doukimdSearchIndex = (records) => {
+        dialog.doukimdSearchIndex = () => { throw new Error("Rebuilt index"); };
+        return (words) => records.map((_, index) => index)
+          .filter((index) => records[index].title.toLowerCase() === words.join(" "));
+      };
+    `],
+  });
+  b.open();
+  await b.query("COMPILER");
+  assert.deepEqual(b.links().map((link) => link.textContent), ["Compiler"]);
+  await b.query("guide");
+  assert.deepEqual(b.links().map((link) => link.href), ["https://docs.example/project/guide.html"]);
+});
+
+if (process.argv[3]) {
+  test("local Lunr stems English, Spanish and Portuguese and links to sections", async () => {
+    // Exercise the built example, optionally substituting deployed language scripts.
+    const root = process.argv[3];
+    const core = process.argv[4] || join(root, "node_modules/lunr");
+    const languages = process.argv[4] || join(root, "node_modules/lunr-languages");
+    const scripts = [
+      join(core, "lunr.js"),
+      ...["stemmer.support", "es", "pt", "multi"].map((name) => join(languages, "lunr." + name + ".js")),
+      join(root, "multilingual.js"),
+    ].map((file) => fs.readFileSync(file, "utf8"));
+    const records = JSON.parse(fs.readFileSync(join(root, "search.json"), "utf8"));
+    const b = browser({ scripts, records });
+    b.open();
+    const base = "https://docs.example/project/";
+    for (const query of ["observação", "observacao", "OBSERVAÇÕES", "investigadores", "investigador"]) {
+      await b.query(query);
+      assert.deepEqual(b.links().map((link) => link.href), [base], query);
+    }
+    await b.query("runs");
+    assert.deepEqual(b.links().map((link) => link.href), [base + "methods/#running-experiments"]);
+    await b.query("runs observação");
+    assert.equal(b.status(), "No matches found.");
+    assert.equal(b.requests.length, 1);
+  });
+}

@@ -119,3 +119,40 @@ def test_invalid_search_settings(project: Path, setting: str) -> None:
     path.write_text(path.read_text() + f'search:\n  {setting}\n')
     with pytest.raises(BuildError, match='config'):
         compile_site(path)
+
+
+@typechecked
+def test_marked_template_content(project: Path) -> None:
+    """
+    title: Select visible template regions once at page scope.
+    parameters:
+      project: Temporary documentation project.
+    """
+    config = project / 'doukimd.yaml'
+    config.write_text(config.read_text() + 'theme: {directory: theme}\n')
+    (project / 'theme').mkdir()
+    (project / 'theme/page.html').write_text(
+        'Outside<nav><b data-doukimd-search>Menu</b></nav>'
+        '<aside hidden><p data-doukimd-search>Draft</p></aside>'
+        '<main data-doukimd-search>{{ content | safe }}'
+        '<h2>Projects</h2><div data-doukimd-search>Water &amp; air</div>'
+        '<img alt="Cloud"><br><input hidden>Station'
+        '<style>css</style><script>script</script><template>unused</template>'
+        '<section aria-hidden="true">secret</section>'
+        '<span style="display: none">private</span>'
+        '<div role="navigation">Back</div><footer>Footer</footer></main>'
+        '<aside data-doukimd-search>Partners</aside>'
+    )
+    (project / 'docs/index.md').write_text('# Home\n\n## Notes\n\nSample')
+    (project / 'docs/list.md').write_text('---\ntitle: Directory\n---\n')
+    (project / 'docs/off.md').write_text('---\nsearch: false\n---\n# Off')
+    files = compile_site(config).files
+    records = json.loads(files['search.json'])
+    assert all(record['schema_version'] == 1 for record in records)
+    extra = 'Projects Water & air Cloud Station Partners'
+    assert [(r['url'], r['text']) for r in records] == [
+        ('index.html', 'Home Notes Sample ' + extra),
+        ('index.html#notes', 'Notes Sample'),
+        ('list.html', extra),
+    ]
+    assert 'off.html' in files

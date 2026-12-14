@@ -4,6 +4,7 @@ title: Project menus, scoped APIs, authored layouts, and branding assets.
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 
@@ -917,9 +918,10 @@ def test_community_theme(project: Path) -> None:
     (theme / 'team.html').write_text(
         '{% extends "page.html" %}'
         '{% from "cards.j2" import card with context %}'
-        '{% block main %}{% for team in page.meta.teams %}'
+        '{% block main %}<section data-doukimd-search>'
+        '{% for team in page.meta.teams %}'
         '<h2>{{ team.title }}</h2>{% for member in team.members %}'
-        '{{ card(member) }}{% endfor %}{% endfor %}'
+        '{{ card(member) }}{% endfor %}{% endfor %}</section>'
         '{{ page_url("page:index.md", absolute=true) }}'
         '{{ super() }}{% endblock %}'
     )
@@ -980,6 +982,9 @@ def test_community_theme(project: Path) -> None:
     assert 'href="https://example.org/labs/about/team/#members"' in home
     assert '<a href="about/team/">Community</a>' in home
     assert 'People<a href="../../">Start</a>' in team
+    records = json.loads(files['search.json'])
+    hits = [r['url'] for r in records if 'Ada & Co' in r['text']]
+    assert hits == ['about/team/']
     assert '<h2>Maintainers</h2>' in team
     assert '<strong>Ada &amp; Co</strong>' in team
     assert team.count('src="../../images/caf%C3%A9%20%231.svg"') == 2

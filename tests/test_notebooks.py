@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from doukimd.build import build_site, compile_site
+from doukimd.build import build_site, compile_site, page_catalog
 from doukimd.errors import BuildError
 from doukimd.runtime import typechecked
 from doukimd.search import html_text
@@ -306,7 +306,14 @@ def test_removed_content_stays_out_of_page_and_search(project: Path) -> None:
             ),
         ],
     )
-    result = compile_site(project / 'doukimd.yaml')
+    config = project / 'doukimd.yaml'
+    config.write_text(config.read_text() + 'theme: {directory: theme}\n')
+    (project / 'theme').mkdir()
+    (project / 'theme/page.html').write_text(
+        '<main data-doukimd-search>Lab {{ content | safe }}</main>'
+    )
+    result = compile_site(config)
+    assert result.files['search.json'].count(b'visible_output') == 1
     combined = (
         result.files['lesson.html'].decode()
         + result.files['search.json'].decode()
@@ -398,6 +405,22 @@ def test_notebook_route_collisions(project: Path) -> None:
     notebook_file(project, [markdown('# Notebook')], name='index')
     with pytest.raises(BuildError, match='Duplicate route'):
         compile_site(project / 'doukimd.yaml')
+    config = project / 'doukimd.yaml'
+    original = config.read_text()
+    source = project / 'docs/index.md'
+    converted = '---\norigin: docs/index.ipynb\n---\n# Converted\n'
+    source.write_text(converted)
+    for excluded, title in [
+        ('index.md', 'Notebook'),
+        ('index.ipynb', 'Converted'),
+    ]:
+        config.write_text(original + f'content:\n  exclude: [{excluded}]\n')
+        (page,) = page_catalog(config)
+        assert page.title == title
+        if title == 'Converted':
+            assert page.origin == 'docs/index.ipynb'
+        assert build_site(config).page_count == 1
+        assert source.read_text() == converted
 
 
 @typechecked

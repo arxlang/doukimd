@@ -10,12 +10,14 @@ import re
 from html import escape
 from pathlib import Path
 from typing import Literal, Mapping
+from urllib.parse import quote
 
 from markdown_it import MarkdownIt
 from markdown_it.rules_block import StateBlock
 from markdown_it.rules_inline import StateInline
 from markdown_it.token import Token
 from mdit_py_plugins.footnote import footnote_plugin
+from mdit_py_plugins.tasklists import tasklists_plugin
 from public import private, public
 from pydantic import ValidationError
 
@@ -132,6 +134,7 @@ def markdown_parser() -> MarkdownIt:
     parser = MarkdownIt('commonmark', {'html': False})
     parser.enable('table')
     parser.use(footnote_plugin)
+    parser.use(tasklists_plugin)
     parser.block.ruler.before(
         'fence', 'doukimd_api', api_block, {'alt': ['paragraph']}
     )
@@ -351,10 +354,13 @@ def parse_document(
 
 @public
 @typechecked
-def assign_anchors(tokens: list[Token], page: Page) -> None:
+def assign_anchors(
+    tokens: list[Token], page: Page, *, permalinks: bool = False
+) -> None:
     """
     title: Assign deterministic unique heading anchors before link resolution.
     parameters:
+      permalinks: Append a self-link using the final disambiguated anchor.
       tokens:
         description: Parsed document tokens in rendering order.
       page:
@@ -372,6 +378,15 @@ def assign_anchors(tokens: list[Token], page: Page) -> None:
             suffix += 1
         token.attrSet('id', anchor)
         page.anchors.add(anchor)
+        children = tokens[index + 1].children
+        if permalinks and children is not None:
+            link = Token('html_inline', '', 0)
+            link.meta['permalink'] = True
+            link.content = (
+                f' <a class="heading-permalink" href="#{quote(anchor)}" '
+                f'aria-label="Permalink to {escape(text)}">#</a>'
+            )
+            children.append(link)
 
 
 @public

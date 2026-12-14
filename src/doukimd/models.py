@@ -122,6 +122,7 @@ class ThemeSettings(Settings):
       scripts: Ordered JavaScript paths in the copied assets.
       assets: Static file patterns relative to the theme directory.
       bundled: Use the default templates, styles and behavior.
+      heading_permalinks: Append self-links to rendered document headings.
       directory:
         description: Directory containing the selected project resources.
       framework:
@@ -136,6 +137,7 @@ class ThemeSettings(Settings):
     scripts: list[str] = Field(default_factory=list)
     assets: list[str] = Field(default_factory=list)
     bundled: bool = True
+    heading_permalinks: bool = False
     directory: str | None = None
     framework: Literal['bootstrap', 'none'] = 'bootstrap'
     color_mode: Literal['auto', 'light', 'dark'] = 'auto'
