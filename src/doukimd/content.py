@@ -20,6 +20,7 @@ from jinja2 import (
 from jinja2.sandbox import ImmutableSandboxedEnvironment
 from public import private, public
 from pydantic import ValidationError
+from typeguard import TypeCheckError
 
 from doukimd.config import project_path, read_yaml
 from doukimd.errors import BuildError
@@ -367,7 +368,7 @@ def expand_page(
             **context,
             page=page_context(page, config),
         )
-    except TemplateError as error:
+    except (TemplateError, TypeError, TypeCheckError) as error:
         raise BuildError(
             'template',
             f'{error}; locations refer to the Markdown template',

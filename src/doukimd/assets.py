@@ -1,85 +1,127 @@
 """
-title: Copy explicitly selected documentation assets without source escapes.
+title: Copy explicitly selected static assets without source escapes.
 """
 
 from __future__ import annotations
 
 import posixpath
 
+from collections.abc import Container
 from pathlib import Path
 from urllib.parse import quote
 
-from public import public
+from public import private, public
 
 from doukimd.config import project_path
 from doukimd.errors import BuildError
 from doukimd.models import Config
+from doukimd.routing import check_output_routes, safe_key
 from doukimd.runtime import typechecked
+
+
+@private
+@typechecked
+def collect_asset_root(
+    root: Path, patterns: list[str], *, theme: bool
+) -> dict[str, bytes]:
+    """
+    title: Collect one input tree without exposing hidden or source files.
+    parameters:
+      root: Resolved documentation or theme directory.
+      patterns: Explicit file, directory and glob selections.
+      theme: Whether HTML files are template inputs.
+    returns: Copied bytes keyed by portable output paths.
+    """
+    result: dict[str, bytes] = {}
+    if not patterns:
+        return result
+    # Glob skips linked directories, including links out of the tree.
+    for link in root.rglob('*'):
+        if link.is_symlink() and not link.resolve().is_relative_to(root):
+            raise BuildError('assets', 'Asset escapes its directory', link)
+    sources = {'.md', '.ipynb', '.qmd', '.jinja', '.jinja2', '.j2', '.tpl'}
+    if theme:
+        sources.update({'.html', '.htm'})
+    for pattern in patterns:
+        if not safe_key(pattern) or any(
+            '**' in part and part != '**' for part in pattern.split('/')
+        ):
+            raise BuildError('assets', f'Invalid asset pattern: {pattern}')
+        matched = False
+        # Selecting a directory already recurses through its children.
+        selection = pattern.removesuffix('/**')
+        for match in root.glob(selection):
+            if selection != pattern and not match.is_dir():
+                continue
+            paths = match.rglob('*') if match.is_dir() else [match]
+            for path in paths:
+                if not path.is_file():
+                    continue
+                resolved = path.resolve()
+                key = path.relative_to(root).as_posix()
+                if not resolved.is_relative_to(root) or not safe_key(key):
+                    raise BuildError('assets', 'Unsafe asset path', path)
+                hidden = any(
+                    part.startswith('.')
+                    for part in resolved.relative_to(root).parts
+                )
+                if hidden or any(
+                    part.startswith('.') for part in key.split('/')
+                ):
+                    if key != pattern or resolved != path:
+                        continue
+                if {path.suffix.lower(), resolved.suffix.lower()} & sources:
+                    raise BuildError(
+                        'assets',
+                        'Asset pattern selects source or template',
+                        path,
+                    )
+                matched = True
+                if key not in result:
+                    result[key] = path.read_bytes()
+        if not matched and (theme or pattern != 'assets/**'):
+            raise BuildError('assets', f'No assets match: {pattern}')
+    return result
 
 
 @public
 @typechecked
 def copy_assets(root: Path, config: Config) -> dict[str, bytes]:
     """
-    title: Copy matched docs-relative files and reject unsafe patterns.
+    title: Combine documentation and theme files in one output namespace.
     parameters:
-      root:
-        description: Project root used to resolve relative paths.
-      config:
-        description: Validated project settings or their configuration file.
-    returns:
-      description: Output destinations mapped to their asset bytes.
+      root: Project directory.
+      config: Validated project settings.
+    returns: Output destinations mapped to their asset bytes.
     """
     docs = project_path(root, config.docs_dir)
-    result: dict[str, bytes] = {}
-    for pattern in config.assets:
-        if (
-            not pattern
-            or Path(pattern).is_absolute()
-            or '..' in Path(pattern).parts
-            or '\\' in pattern
-        ):
-            raise BuildError('assets', f'Invalid asset pattern: {pattern}')
-        # pathlib glob does not recurse through linked directories. Check
-        # their containment too, so an escape is never silently omitted.
-        for path in docs.rglob('*'):
-            if path.is_symlink() and not path.resolve().is_relative_to(docs):
-                raise BuildError(
-                    'assets', 'Asset escapes docs directory', path
-                )
-        matches: list[Path] = []
-        for path in docs.glob(pattern):
-            matches.extend(path.rglob('*') if path.is_dir() else [path])
-        files = [path for path in matches if path.is_file()]
-        if not files and pattern != 'assets/**':
-            raise BuildError('assets', f'No assets match: {pattern}')
-        for path in sorted(files):
-            if not path.resolve().is_relative_to(docs):
-                raise BuildError(
-                    'assets', 'Asset escapes docs directory', path
-                )
-            if path.suffix.lower() in {'.md', '.ipynb'}:
-                raise BuildError(
-                    'assets', 'Asset pattern selects source', path
-                )
-            result[path.relative_to(docs).as_posix()] = path.read_bytes()
+    result = collect_asset_root(docs, config.assets, theme=False)
+    if config.theme.directory and config.theme.assets:
+        directory = project_path(root, config.theme.directory)
+        if directory == root.resolve():
+            raise BuildError(
+                'assets', 'Cannot use project root for theme assets'
+            )
+        custom = collect_asset_root(directory, config.theme.assets, theme=True)
+        check_output_routes([*result, *custom])
+        result.update(custom)
     return result
 
 
 @public
 @typechecked
 def asset_url(
-    value: str | None, route: str, assets: dict[str, bytes]
+    value: str | None, route: str, assets: Container[str]
 ) -> str | None:
     """
-    title: Resolve a configured docs-root asset relative to a planned page.
+    title: Resolve a copied asset relative to a planned page.
     parameters:
       value:
         description: Input value to validate or render.
       route:
         description: Planned output path relative to the site root.
       assets:
-        description: Asset destinations and bytes included in the build.
+        description: Asset destinations included in the build.
     returns:
       description: Validated asset link relative to the current page.
     """

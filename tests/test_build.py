@@ -488,3 +488,107 @@ def test_source_selection_and_route_collisions(project: Path) -> None:
         'index.md',
     ]
     assert build_site(config).page_count == 2
+
+
+@pytest.mark.parametrize('body', [True, False])
+@pytest.mark.parametrize(
+    ('expression', 'message'),
+    [
+        ('page_url("missing.md")', 'Unknown page'),
+        ('page_url("index.md", fragment="absent")', 'Unknown heading anchor'),
+        ('page_url("index.md", absolute=true)', 'require site.base_url'),
+        (
+            'asset_url("assets/data.json", absolute=true)',
+            'require site.base_url',
+        ),
+        ('asset_url("../outside")', 'not copied'),
+        ('asset_url("missing.css")', 'not copied'),
+        ('page_url(1)', 'int'),
+        ('asset_url("assets/data.json", true)', 'positional'),
+    ],
+)
+@typechecked
+def test_template_link_failure(
+    project: Path, body: bool, expression: str, message: str
+) -> None:
+    """
+    title: Report invalid helper calls even outside link attributes.
+    parameters:
+      project: Temporary documentation project.
+      body: Whether the expression appears in Markdown or the HTML shell.
+      expression: Invalid Jinja call.
+      message: Expected error detail.
+    """
+    config = project / 'doukimd.yaml'
+    config.write_text(config.read_text() + 'theme: {directory: theme}\n')
+    (project / 'theme').mkdir()
+    (project / 'docs/assets').mkdir()
+    (project / 'docs/assets/data.json').write_text('{}')
+    call = '{{ ' + expression + ' }}'
+    source = project / 'docs/index.md'
+    source.write_text(
+        '---\nrender: jinja\n---\n' + (call if body else '# Home')
+    )
+    (project / 'theme/page.html').write_text(
+        '{{ content | safe }}' if body else call
+    )
+    with pytest.raises(BuildError, match=message) as caught:
+        compile_site(config)
+    assert caught.value.source == source
+
+
+@typechecked
+def test_helper_identities_and_forward_fragments(example: Path) -> None:
+    """
+    title: Link generated API pages and validate absolute forward references.
+    parameters:
+      example: Documentation project with static API pages.
+    """
+    config = example / 'doukimd.yaml'
+    config.write_text(
+        config.read_text().replace(
+            'site:\n', 'site:\n  base_url: https://example.org\n'
+        )
+    )
+    (example / 'docs/index.md').write_text(
+        '---\nrender: jinja\n---\n# Start\n'
+        '[Overview]({{ page_url("api:index") }})\n'
+        '[Add]({{ page_url("python:example.add") }})\n'
+        '{{ page_url("z #1.md", fragment="one/two", absolute=true) }}'
+    )
+    target = example / 'docs/z #1.md'
+    target.write_text(
+        '---\nhtml: true\n---\n# End\n\n<div id="one/two"></div>'
+    )
+    html = compile_site(config).files['index.html'].decode()
+    assert 'href="api/"' in html
+    assert 'href="api/python/example.add.html"' in html
+    assert 'https://example.org/z%20%231.html#one%2Ftwo' in html
+    target.write_text('# End')
+    with pytest.raises(BuildError, match='Unknown heading anchor'):
+        compile_site(config)
+
+
+@typechecked
+def test_output_and_source_asset_names(project: Path) -> None:
+    """
+    title: Keep literal source links distinct from helper links on one page.
+    parameters:
+      project: Temporary documentation project.
+    """
+    config = project / 'doukimd.yaml'
+    config.write_text(
+        config.read_text() + 'routing: {style: directory}\n'
+        'assets: [a.svg, about/a.svg]\n'
+    )
+    docs = project / 'docs'
+    (docs / 'about').mkdir()
+    (docs / 'a.svg').write_text('root')
+    (docs / 'about/a.svg').write_text('nested')
+    (docs / 'about.md').write_text(
+        '---\nrender: jinja\n---\n# About\n\n[Root](a.svg)\n'
+        '[Nested]({{ asset_url("about/a.svg") }})'
+    )
+    html = compile_site(config).files['about/index.html'].decode()
+    assert 'href="../a.svg">Root' in html
+    assert 'href="a.svg">Nested' in html

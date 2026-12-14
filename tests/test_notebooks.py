@@ -478,3 +478,30 @@ navigation:
     assert 'guide/lesson/#result' in {
         item['url'] for item in json.loads(result.files['search.json'])
     }
+
+
+@typechecked
+def test_notebook_template_urls(project: Path) -> None:
+    """
+    title: Bind helpers to the notebook route across Markdown cells.
+    parameters:
+      project: Temporary documentation project.
+    """
+    config = project / 'doukimd.yaml'
+    config.write_text(config.read_text() + 'routing: {style: directory}\n')
+    (project / 'docs/assets').mkdir()
+    (project / 'docs/assets/info.json').write_text('{}')
+    notebook_file(
+        project,
+        [
+            markdown('---\nrender: jinja\n---\n# Links'),
+            markdown(
+                '[Data]({{ asset_url("assets/info.json") }})\n'
+                '[Home]({{ page_url("index.md", fragment="home") }})'
+            ),
+        ],
+        name='deep/lesson',
+    )
+    html = compile_site(config).files['deep/lesson/index.html'].decode()
+    assert 'href="../../assets/info.json"' in html
+    assert 'href="../../#home"' in html

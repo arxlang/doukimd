@@ -70,6 +70,8 @@
     <title>{{ page.title }} · {{ site.title }}</title>
     <script src="{{ theme_script }}"></script>
     {% if search.enabled %}<script src="{{ search_script }}" defer></script>{% endif %}
+    {% for url in extra_scripts %}<script src="{{ url }}" defer></script>
+    {% endfor -%}
     {% if framework_stylesheet %}
     <link rel="stylesheet" href="{{ framework_stylesheet }}">
     {% endif %}

@@ -262,15 +262,19 @@ theme:
   stylesheets: [styles.css]
 ```
 
-Assets and stylesheet paths are relative to `docs_dir`. Patterns select files
-or directories recursively; nondefault patterns that match nothing are errors.
-Markdown and notebooks are document inputs and cannot be copied as assets.
-Asset paths cannot escape the documentation directory, and output collisions
-with pages, theme files, metadata, or differently cased filenames fail before
-publication. Logos, favicons, and extra stylesheets must be copied assets;
-the engine computes their URLs for nested pages. CSS is copied unchanged;
-use URLs relative to its output location. SCSS compilation is not included.
-An explicit `assets` list replaces the default, so keep `assets/**` when needed.
+Top-level `assets` patterns start in `docs_dir`. An explicit list replaces
+the default, so keep `assets/**` when needed. `theme.assets` patterns start
+in `theme.directory`. Each file keeps its path relative to its own root.
+Both roots share one output tree. Logos, favicons, stylesheets and scripts
+refer to those copied paths. CSS is copied unchanged, so write its URLs
+relative to the published stylesheet.
+
+Patterns select files or whole directories recursively. Only the default
+documentation pattern can match nothing. Name hidden files by their exact
+paths, such as `.well-known/funding-manifest-urls`. Globs skip hidden paths.
+Keep source documents and templates out of asset selections. Paths escaping
+their root and collisions with other assets, pages or generated files fail
+before publication, including case-only and file-versus-directory conflicts.
 
 For custom homepage markup, opt in with `html: true` in front matter. Combine
 it with `render: jinja` to use metadata in HTML or Markdown. This is trusted
@@ -288,6 +292,28 @@ Jinja blocks `head`, `header`, `page_heading`, `page_content`, or `footer`.
 For example, `{% extends "page.html" %}` followed by
 `{% block footer %}<footer>ArxLang</footer>{% endblock %}` changes the footer.
 Missing templates or template paths escaping their configured root fail.
+
+### Links in templates
+
+Use the same helpers in HTML themes and page bodies with `render: jinja`,
+including notebook Markdown cells. Pass unescaped paths relative to the
+documentation root or a page identity from `page_catalog`. Asset paths use
+the shared output tree. For example, a team page can link back to a section
+of the homepage and load a photo from its metadata.
+
+```html
+<a href="{{ page_url('index.md', fragment='partners') }}">Partners</a>
+<img src="{{ asset_url(page.meta.photo) }}" alt="{{ page.meta.name }}">
+<link rel="canonical" href="{{ page_url('page:about/team.md', absolute=true) }}">
+```
+
+Both helpers encode paths and account for nesting and directory routes.
+`absolute=true` requires `site.base_url` and preserves its deployment prefix.
+`page_url('api:index')` also works when the API overview is generated.
+Pass a fragment without `#`. DoukiMD checks body references after all pages
+have anchors, including forward references. Theme calls use the same content
+anchors. IDs added only by the HTML layout or JavaScript are outside this
+check. Missing targets fail the build. Template expansion runs once.
 
 ## Links and output
 
@@ -506,6 +532,47 @@ Templates also receive `theme` settings, `palettes` (supported preset names),
 `framework_stylesheet` (null for `none`). Load the optional framework CSS
 before `stylesheet`. The `page` object includes its API `identifier` and
 `kind`, both null for authored pages, as well as all front matter settings. Symbol kinds are also in `symbols.json`.
+
+### Independent themes
+
+To supply all markup and behavior, provide a local `theme/page.html` and
+select its static files explicitly. This example publishes `theme/css/base.css`
+as `css/base.css`. Keep the theme directory separate from the project root
+and the output directory.
+
+```yaml
+theme:
+  directory: theme
+  bundled: false
+  framework: none
+  assets: [css/**, js/**, images/**, fonts/**]
+  stylesheets: [css/base.css]
+  scripts: [js/navigation.js, js/site.js]
+```
+
+```html
+<!doctype html>
+<title>{{ page.title }}</title>
+{% for url in extra_stylesheets %}<link rel="stylesheet" href="{{ url }}">{% endfor %}
+{% for url in extra_scripts %}<script src="{{ url }}" defer></script>{% endfor %}
+<main>{% block main %}{{ content | safe }}{% endblock %}</main>
+```
+
+Per-page templates can extend this layout and use includes or macros.
+Import macros `with context` when they call the page helpers. The default
+layout also loads `extra_scripts` in configuration order with `defer`.
+
+- `bundled: true` (default) provides template fallback, theme CSS and scripts,
+  palette colors and syntax highlighting styles. `false` requires local
+  templates and sets `stylesheet`, `theme_script` and `search_script` to
+  null. Highlighted code still has token classes for your CSS.
+- `framework` controls Bootstrap separately. Its default is `bootstrap`.
+  Use `none` to omit Bootstrap CSS and its license.
+- `search.enabled` controls `search.json` and `search_index_url`. When
+  disabled, both search URLs are null. With search enabled, independent
+  themes can use the index with their own controls and scripts.
+
+### Plugins
 
 Explicitly enabled `plugins` are loaded from the `doukimd.plugins` Python
 entry-point group. Each entry point exposes an object with a
