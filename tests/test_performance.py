@@ -169,13 +169,10 @@ def test_cli_does_not_buffer_rendered_site(
     # Tiny Markdown pages expand through a real theme to 32 MiB of unique
     # output. Retaining the encoded pages exceeds this budget by itself.
     config = project / 'doukimd.yaml'
-    config.write_text(
-        config.read_text()
-        + 'theme:\n  directory: theme\nsearch:\n  enabled: false\n'
-    )
+    config.write_text(config.read_text() + 'theme:\n  directory: theme\n')
     (project / 'theme').mkdir()
     (project / 'theme/page.html').write_text(
-        '{{ page.url }}{{ "x" * 1048576 }}'
+        '<p data-doukimd-search>{{ page.url }}</p>{{ "x" * 1048576 }}'
     )
     for number in range(31):
         (project / f'docs/page-{number}.md').write_text(f'# Page {number}\n')

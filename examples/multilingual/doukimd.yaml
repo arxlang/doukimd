@@ -1,0 +1,27 @@
+site:
+  title: Research community
+project:
+  name: Field studies
+routing:
+  style: directory
+data:
+  projects: projects.yaml
+theme:
+  directory: theme
+  heading_permalinks: true
+  scripts:
+    - node_modules/lunr/lunr.js
+    - node_modules/lunr-languages/lunr.stemmer.support.js
+    - node_modules/lunr-languages/lunr.es.js
+    - node_modules/lunr-languages/lunr.pt.js
+    - node_modules/lunr-languages/lunr.multi.js
+    - multilingual.js
+  assets:
+    - node_modules/lunr/lunr.js
+    - node_modules/lunr/LICENSE
+    - node_modules/lunr-languages/lunr.stemmer.support.js
+    - node_modules/lunr-languages/lunr.es.js
+    - node_modules/lunr-languages/lunr.pt.js
+    - node_modules/lunr-languages/lunr.multi.js
+    - node_modules/lunr-languages/LICENSE
+    - multilingual.js

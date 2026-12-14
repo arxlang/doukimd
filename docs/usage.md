@@ -31,9 +31,11 @@ inserting a plain string into Markdown. Jinja syntax inside code fences is
 still evaluated on templated pages: use Jinja raw blocks for literal examples.
 Docstring prose is parsed as Markdown and never evaluated as Jinja.
 
-The dialect includes CommonMark, tables, footnotes, API blocks, and API
-references. Raw HTML is disabled by default. Python code highlighting uses
-Pygments; unknown languages fall back to plain text.
+The dialect includes CommonMark, tables, footnotes, read-only task lists
+(`- [ ]` and `- [x]`), API blocks and references. Raw HTML is disabled by
+default. Python fences use Pygments. Unknown languages fall back to plain
+text. Set `heading_permalinks: true` under `theme` to add a self-link to
+each Markdown heading. Repeated headings keep their distinct anchors.
 
 ## Configuration
 
@@ -513,6 +515,13 @@ Version 4 Jupyter notebooks are discovered alongside Markdown. A notebook
 use the `.ipynb` name, including queries and heading anchors. Notebook and
 Markdown files share one route namespace, so matching stems are errors.
 
+When both `docs/study.ipynb` and a conversion at `docs/study.md` exist,
+set `exclude: [study.md]` under `content` to render the saved notebook. To publish
+the conversion instead, exclude `study.ipynb` and put
+`origin: docs/study.ipynb` in the Markdown front matter. For Quarto, produce
+Markdown externally and set `origin` to the project-relative `.qmd` path.
+Keep generated files separate from hand-written sources.
+
 Builds validate the original document against nbformat's shipped schema and
 render existing cells and outputs. They never start a kernel, import notebook
 code, install its dependencies, execute cells, or change notebook files.
@@ -583,9 +592,56 @@ For local use: `python -m http.server --directory build`. Browsers generally
 block fetching the search index when opening HTML through `file://`.
 Search requires JavaScript and native dialog support; other navigation works
 without either. Custom themes receive `search`, `search_script`, and
-`search_index_url` to integrate their own controls. The index is a JSON array
-of `{title, url, text}` records. Resolve each URL relative to `search.json`,
-including `./` for a directory-style homepage and `api/` for the API overview.
+`search_index_url` to integrate their own controls. The index remains a JSON array.
+Each record has numeric `schema_version: 1`, plain strings `title` and `text`,
+and a string `url` relative to `search.json`. For example, `./` denotes the
+directory-style home page and `methods/#results` links to a section. The
+bundled dialog also accepts older records without a version.
+
+### Searchable template content
+
+Mark the regions that supply extra text, such as a directory generated
+entirely from project data. Leave navigation and shared page chrome outside.
+
+```html
+<section data-doukimd-search>
+  {% for team in data.projects.teams %}
+  <h2>{{ team.name }}</h2>
+  <p>{{ team.description }}</p>
+  {% endfor %}
+</section>
+```
+
+These words join the page record. Only validated document headings produce
+section results. The extractor skips the original rendered document,
+navigation, footers, scripts, styles and explicitly hidden regions such as
+`hidden` and `aria-hidden="true"`. It cannot evaluate external CSS or content
+added by JavaScript. Page and notebook search exclusions still apply.
+
+### Optional multilingual ranking
+
+The default matcher needs no dependencies. The multilingual example uses
+local Lunr scripts with English, Spanish and Portuguese stemmers. Run these
+commands from the checkout with DoukiMD and Node installed.
+
+```bash
+npm ci --prefix examples/multilingual/theme --ignore-scripts
+doukimd build --config examples/multilingual/doukimd.yaml
+node tests/search.cjs examples/multilingual/build/search.js examples/multilingual/build
+python -m http.server --directory examples/multilingual/build
+```
+
+Try `observação` or `observacao` to find *Observações*, `investigadores` to
+find *investigador*, and `runs` to open *Running experiments*. The theme
+loads the scripts in `theme.scripts` order. The first query builds the index
+once per page. All searches stay in the browser.
+
+To supply another ranker, set `doukimdSearchIndex` on the `search-dialog`
+element in a deferred theme script. The dialog calls this factory with the
+validated records. Return a function that takes the query words (unique,
+lowercase, NFKC-normalized) and returns record positions in relevance order
+starting at index zero. The dialog resolves links, keeps the best section
+per page and renders titles and snippets as text.
 
 ## Themes and plugins
 

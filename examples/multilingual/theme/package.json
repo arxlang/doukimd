@@ -1,0 +1,8 @@
+{
+  "name": "doukimd-multilingual-example",
+  "private": true,
+  "dependencies": {
+    "lunr": "2.3.9",
+    "lunr-languages": "1.24.0"
+  }
+}

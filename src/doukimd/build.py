@@ -81,7 +81,12 @@ from doukimd.routing import (
     relative_public_url,
 )
 from doukimd.runtime import typechecked
-from doukimd.search import html_text, search_records
+from doukimd.search import (
+    SearchRecord,
+    extract_template_search_text,
+    html_text,
+    search_records,
+)
 from doukimd.template_urls import TemplateURLs
 from doukimd.theme import NavigationFragments, palette_colors, theme_assets
 
@@ -517,7 +522,9 @@ def render_site(plan: SitePlan, emit: Callable[[str, bytes], None]) -> int:
             text = expand_page(page, root, config, page_data)
             tokens = parse_document(parser, text, page, api)
         process_html(tokens, page)
-        assign_anchors(tokens, page)
+        assign_anchors(
+            tokens, page, permalinks=config.theme.heading_permalinks
+        )
         documents[page.route] = tokens, urls
     for page in pages:
         tokens, urls = documents[page.route]
@@ -540,7 +547,7 @@ def render_site(plan: SitePlan, emit: Callable[[str, bytes], None]) -> int:
         for record in collections[feed.collection][: feed.limit]
         if 'description' not in record.meta
     }
-    search: list[dict[str, str]] = []
+    search: list[SearchRecord] = []
     for page in pages:
         tokens, urls = documents.pop(page.route)
         content = parser.renderer.render(tokens, parser.options, {})
@@ -633,9 +640,10 @@ def render_site(plan: SitePlan, emit: Callable[[str, bytes], None]) -> int:
         except (TemplateError, TypeError, TypeCheckError) as error:
             raise BuildError('theme', str(error), page.source) from error
         emit(page.route, html.encode('utf-8'))
+        if config.search.enabled and page.settings.search:
+            extra = extract_template_search_text(html, content)
+            search.extend(search_records(page, tokens, template_text=extra))
         del html
-        if config.search.enabled:
-            search.extend(search_records(page, tokens))
     for artifact in generate_feeds(
         config.feeds, collections, config.site, excerpts
     ):

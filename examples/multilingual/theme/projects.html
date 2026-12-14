@@ -1,0 +1,12 @@
+{% extends "page.html" %}
+{% block page_content %}
+<section data-doukimd-search>
+  {% for team in data.projects.teams %}
+  <article lang="{{ team.lang }}">
+    <h2>{{ team.name }}</h2>
+    <p>{{ team.description }}</p>
+  </article>
+  {% endfor %}
+</section>
+<a href="{{ page_url('methods.md') }}">Read our field guide</a>
+{% endblock %}

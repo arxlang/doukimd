@@ -704,3 +704,43 @@ def test_dashboard_snapshot(
     assert 'href="data.json" download' in html
     assert 'href="data.json">Download JSON' in html
     assert b'href="analytics/data.json">Download' in result.files['index.html']
+
+
+@typechecked
+def test_scientific_article(project: Path) -> None:
+    """
+    title: Render scientific Markdown and link to the final heading IDs.
+    parameters:
+      project: Temporary documentation project.
+    """
+    docs = project / 'docs'
+    config = project / 'doukimd.yaml'
+    config.write_text(config.read_text() + 'assets: [plot.svg, data.csv]\n')
+    (docs / 'plot.svg').write_text('<svg/>')
+    (docs / 'data.csv').write_bytes(b'value\n42\n')
+    (docs / 'index.md').write_text(
+        '# Study\n\n## Medición\n\nUse `mean`.[^note]\n\n'
+        '- [x] Collect\n  - Repeat\n- [ ] Compare\n\n'
+        '| Value |\n| --- |\n| 42 |\n\n'
+        '```python\nmean = 42\n```\n\n'
+        '## Medición\n\n![Plot](plot.svg) [Data](data.csv)\n\n'
+        '[^note]: Lab notes\n',
+        encoding='utf-8',
+    )
+    assert b'heading-permalink' not in compile_site(config).files['index.html']
+    config.write_text(
+        config.read_text() + 'theme: {heading_permalinks: true}\n'
+    )
+    files = compile_site(config).files
+    html = files['index.html'].decode()
+    assert '<code>mean</code>' in html and '<pre class="highlight">' in html
+    assert '<table>' in html and 'id="fn1"' in html
+    assert html.count('type="checkbox"') == 2 and 'checked="checked"' in html
+    assert '<ul>\n<li>Repeat</li>' in html
+    assert 'src="plot.svg"' in html and 'href="data.csv"' in html
+    assert files['data.csv'] == b'value\n42\n'
+    section = json.loads(files['search.json'])[-1]
+    assert section['title'] == 'Study · Medición'
+    assert section['url'] == 'index.html#medici%C3%B3n-1'
+    assert 'class="heading-permalink" href="#medici%C3%B3n-1"' in html
+    assert '#' not in section['text']
