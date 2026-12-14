@@ -13,8 +13,9 @@ from typing import cast
 import pytest
 import yaml
 
-from doukimd.build import check_output_routes, compile_site
+from doukimd.build import compile_site
 from doukimd.errors import BuildError
+from doukimd.routing import check_output_routes
 from doukimd.runtime import typechecked
 
 
@@ -867,3 +868,137 @@ def test_separate_api_menus_have_independent_accordion_names(
         )
         names.append(groups[0])
     assert names[0] != names[1]
+
+
+@typechecked
+def test_community_theme(project: Path) -> None:
+    """
+    title: Render an independent homepage and nested team from shared layouts.
+    parameters:
+      project: Temporary documentation project.
+    """
+    theme = project / 'theme'
+    for name in [
+        'css/base.css',
+        'js/site.js',
+        'js/menu.js',
+        'fonts/head.woff2',
+        'images/café #1.svg',
+        'data/list.json',
+        '.well-known/funding-manifest-urls',
+    ]:
+        path = theme / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(name.encode())
+    (theme / 'js/.private').write_text('secret')
+    (theme / 'page.html').write_text(
+        '{% for url in extra_stylesheets %}<link href="{{ url }}">{% endfor %}'
+        '{% include "menu.html" %}'
+        '{% block main %}{{ content | safe }}{% endblock %}'
+        '{% for url in extra_scripts %}<script src="{{ url }}"></script>'
+        '{% endfor %}'
+    )
+    (theme / 'menu.html').write_text(
+        '{% for link in navbar %}<a href="{{ link.url }}">{{ link.title }}</a>'
+        '{% endfor %}{{ sidebar_title }}'
+        '{% for item in navigation %}<a href="{{ item.url }}">'
+        '{{ item.title }}</a>{% endfor %}'
+    )
+    (theme / 'cards.j2').write_text(
+        '{% macro card(person) %}<img src="{{ asset_url(person.photo) }}">'
+        '<strong>{{ person.name }}</strong>{% endmacro %}'
+    )
+    (theme / 'home.html').write_text(
+        '{% extends "page.html" %}{% block main %}'
+        '{% for partner in page.meta.partners %}'
+        '<a href="{{ page_url(partner.page, fragment="members") }}">'
+        '{{ partner.name }}</a>{% endfor %}{{ super() }}{% endblock %}'
+    )
+    (theme / 'team.html').write_text(
+        '{% extends "page.html" %}'
+        '{% from "cards.j2" import card with context %}'
+        '{% block main %}{% for team in page.meta.teams %}'
+        '<h2>{{ team.title }}</h2>{% for member in team.members %}'
+        '{{ card(member) }}{% endfor %}{% endfor %}'
+        '{{ page_url("page:index.md", absolute=true) }}'
+        '{{ super() }}{% endblock %}'
+    )
+    docs = project / 'docs'
+    (docs / 'index.md').write_text(
+        '---\nrender: jinja\ntemplate: home.html\nlayout: landing\n'
+        'meta:\n  partners: [{name: Labs, page: about/team.md}]\n---\n'
+        '# Home\n\n[Meet us]({{ page_url("about/team.md", '
+        'fragment="members", absolute=true) }})'
+    )
+    (docs / 'about').mkdir()
+    (docs / 'about/team.md').write_text(
+        '---\ntemplate: team.html\nrender: jinja\nhtml: true\nmeta:\n'
+        '  teams:\n    - title: Maintainers\n      members:\n'
+        '        - {name: "Ada & Co", photo: "images/café #1.svg"}\n'
+        '---\n# Members\n\n![Photo]({{ asset_url("images/café #1.svg") }})\n'
+        '<a href="{{ asset_url("data/list.json") }}">Data</a>\n\n'
+        '{{ asset_url("fonts/head.woff2", absolute=true) }}\n',
+        encoding='utf-8',
+    )
+    config = configure(
+        project,
+        {
+            'site': {'title': 'Labs', 'base_url': 'https://example.org/labs/'},
+            'routing': {'style': 'directory'},
+            'theme': {
+                'directory': 'theme',
+                'bundled': False,
+                'framework': 'none',
+                'assets': [
+                    'css/**',
+                    'js/**',
+                    'fonts',
+                    'images/*',
+                    'data/*.json',
+                    '.well-known/funding-manifest-urls',
+                ],
+                'stylesheets': ['css/base.css'],
+                'scripts': ['js/site.js', 'js/menu.js'],
+            },
+            'navigation': {
+                'navbar': [{'title': 'Community', 'path': 'about/team.md'}],
+                'sidebars': [
+                    {
+                        'title': 'People',
+                        'id': 'people',
+                        'paths': ['about/'],
+                        'items': [{'title': 'Start', 'path': 'index.md'}],
+                    }
+                ],
+            },
+        },
+    )
+    files = compile_site(config).files
+    home = files['index.html'].decode()
+    team = files['about/team/index.html'].decode()
+    assert '<a href="about/team/#members">Labs</a>' in home
+    assert 'href="https://example.org/labs/about/team/#members"' in home
+    assert '<a href="about/team/">Community</a>' in home
+    assert 'People<a href="../../">Start</a>' in team
+    assert '<h2>Maintainers</h2>' in team
+    assert '<strong>Ada &amp; Co</strong>' in team
+    assert team.count('src="../../images/caf%C3%A9%20%231.svg"') == 2
+    assert 'href="../../data/list.json"' in team
+    assert 'https://example.org/labs/fonts/head.woff2' in team
+    assert 'https://example.org/labs/<h1' in team
+    assert 'href="../../css/base.css"' in team
+    assert team.index('../../js/site.js') < team.index('../../js/menu.js')
+    assert set(files) == {
+        'index.html',
+        'about/team/index.html',
+        'css/base.css',
+        'js/site.js',
+        'js/menu.js',
+        'fonts/head.woff2',
+        'images/café #1.svg',
+        'data/list.json',
+        '.well-known/funding-manifest-urls',
+        'symbols.json',
+        'search.json',
+        '.doukimd-manifest.json',
+    }

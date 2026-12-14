@@ -8,6 +8,7 @@ import posixpath
 import re
 
 from fnmatch import fnmatchcase
+from pathlib import PurePosixPath
 from urllib.parse import quote, unquote, urlsplit
 
 from public import private, public
@@ -205,3 +206,24 @@ def valid_base_url(value: str) -> bool:
         )
     except ValueError:
         return False
+
+
+@private
+@typechecked
+def check_output_routes(routes: list[str]) -> None:
+    """
+    title: Reject case-insensitive file and directory collisions before output.
+    parameters:
+      routes:
+        description: Planned output routes used to validate destinations.
+    """
+    seen: set[str] = set()
+    for route in routes:
+        folded = route.casefold()
+        if folded in seen:
+            raise BuildError('planning', f'Output collides with {route}')
+        seen.add(folded)
+    for route in routes:
+        for parent in PurePosixPath(route.casefold()).parents:
+            if str(parent) in seen:
+                raise BuildError('planning', f'Output collides with {route}')

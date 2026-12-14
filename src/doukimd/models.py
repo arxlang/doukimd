@@ -112,7 +112,10 @@ class ThemeSettings(Settings):
     title: Frontend framework, color preference, and local template overrides.
     attributes:
       stylesheets:
-        description: Additional docs-relative stylesheet paths.
+        description: Ordered stylesheet paths in the copied assets.
+      scripts: Ordered JavaScript paths in the copied assets.
+      assets: Static file patterns relative to the theme directory.
+      bundled: Use the default templates, styles and behavior.
       directory:
         description: Directory containing the selected project resources.
       framework:
@@ -124,12 +127,28 @@ class ThemeSettings(Settings):
     """
 
     stylesheets: list[str] = Field(default_factory=list)
+    scripts: list[str] = Field(default_factory=list)
+    assets: list[str] = Field(default_factory=list)
+    bundled: bool = True
     directory: str | None = None
     framework: Literal['bootstrap', 'none'] = 'bootstrap'
     color_mode: Literal['auto', 'light', 'dark'] = 'auto'
     palette: Literal['terracotta', 'ocean', 'forest', 'violet', 'slate'] = (
         'terracotta'
     )
+
+    @model_validator(mode='after')
+    @typechecked
+    def validate_directory(self) -> ThemeSettings:
+        """
+        title: Require a local root for custom assets or independent themes.
+        returns: Validated theme settings.
+        """
+        if (self.assets or not self.bundled) and not self.directory:
+            raise ValueError(
+                'theme.assets and bundled: false require theme.directory'
+            )
+        return self
 
 
 @public

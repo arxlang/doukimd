@@ -259,3 +259,79 @@ def relative_luminance(color: str) -> float:
         value * weight
         for value, weight in zip(linear, (0.2126, 0.7152, 0.0722))
     )
+
+
+@pytest.mark.parametrize('search', [True, False])
+@pytest.mark.parametrize('framework', ['bootstrap', 'none'])
+@typechecked
+def test_independent_theme_resources(
+    project: Path, search: bool, framework: str
+) -> None:
+    """
+    title: Keep search data and framework independent of default presentation.
+    parameters:
+      project: Temporary documentation project.
+      search: Whether to build the index.
+      framework: Selected framework.
+    """
+    config = project / 'doukimd.yaml'
+    config.write_text(
+        config.read_text()
+        + 'theme:\n  directory: theme\n  bundled: false\n'
+        + f'  framework: {framework}\n'
+        f'search:\n  enabled: {str(search).lower()}\n'
+    )
+    (project / 'theme').mkdir()
+    with pytest.raises(BuildError, match=r'page\.html'):
+        compile_site(config)
+    (project / 'theme/page.html').write_text(
+        '{{ stylesheet }}|{{ theme_script }}|{{ search_script }}|'
+        '{{ search_index_url }}|{{ framework_stylesheet }}|'
+        '{{ content | safe }}'
+    )
+    (project / 'docs/index.md').write_text('# Code\n\n~~~python\nx = 1\n~~~')
+    files = compile_site(config).files
+    html = files['index.html'].decode()
+    assert html.startswith('None|None|None|')
+    assert ('search.json' in files) == ('search.json' in html) == search
+    bootstrap = '_doukimd/bootstrap/bootstrap.min.css'
+    assert (
+        (bootstrap in files)
+        == (bootstrap in html)
+        == (framework == 'bootstrap')
+    )
+    assert '<pre class="highlight"><code><span' in html
+    assert (
+        not {'theme.css', 'theme.js', 'search.js', '_doukimd/radix/LICENSE'}
+        & files.keys()
+    )
+
+
+@typechecked
+def test_ordered_scripts(project: Path) -> None:
+    """
+    title: Rebase ordered scripts from both asset roots in the default layout.
+    parameters:
+      project: Temporary documentation project.
+    """
+    config = project / 'doukimd.yaml'
+    config.write_text(
+        config.read_text()
+        + 'theme:\n  directory: theme\n  assets: [last.js]\n'
+        '  scripts: [assets/z first.js, last.js]\n'
+    )
+    (project / 'theme').mkdir()
+    (project / 'theme/last.js').write_text('last()')
+    (project / 'docs/assets').mkdir()
+    (project / 'docs/assets/z first.js').write_text('first()')
+    (project / 'docs/sub').mkdir()
+    (project / 'docs/sub/item.md').write_text('# Item')
+    html = compile_site(config).files['sub/item.html'].decode()
+    assert html.index('src="../assets/z%20first.js" defer') < html.index(
+        'src="../last.js" defer'
+    )
+    config.write_text(
+        config.read_text().replace(', last.js]', ', missing.js]')
+    )
+    with pytest.raises(BuildError, match='not copied'):
+        compile_site(config)

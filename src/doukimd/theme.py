@@ -160,6 +160,32 @@ def palette_styles() -> str:
     return '\n'.join(rules)
 
 
+@private
+@typechecked
+def default_assets() -> dict[str, bytes]:
+    """
+    title: Build the default theme including adaptive highlighting rules.
+    returns: Default theme styles, scripts and palette license.
+    """
+    resources = files('doukimd').joinpath('themes')
+    stylesheet = resources.joinpath('default/theme.css').read_bytes()
+    stylesheet += ('\n' + palette_styles()).encode('utf-8')
+    for mode, style in [('light', 'friendly'), ('dark', 'native')]:
+        formatter = HtmlFormatter(style=style)
+        rules = cast(Callable[[str], str], formatter.get_style_defs)(
+            f'[data-bs-theme="{mode}"] .highlight'
+        )
+        stylesheet += ('\n' + rules).encode('utf-8')
+    return {
+        'theme.css': stylesheet,
+        'theme.js': resources.joinpath('default/theme.js').read_bytes(),
+        'search.js': resources.joinpath('default/search.js').read_bytes(),
+        '_doukimd/radix/LICENSE': resources.joinpath(
+            'vendor/radix/LICENSE'
+        ).read_bytes(),
+    }
+
+
 @public
 @typechecked
 def theme_assets(settings: ThemeSettings) -> dict[str, bytes]:
@@ -171,23 +197,8 @@ def theme_assets(settings: ThemeSettings) -> dict[str, bytes]:
     returns:
       description: Bundled theme asset destinations and bytes.
     """
+    assets = default_assets() if settings.bundled else {}
     resources = files('doukimd').joinpath('themes')
-    stylesheet = resources.joinpath('default/theme.css').read_bytes()
-    stylesheet += ('\n' + palette_styles()).encode('utf-8')
-    for mode, style in [('light', 'friendly'), ('dark', 'native')]:
-        formatter = HtmlFormatter(style=style)
-        rules = cast(Callable[[str], str], formatter.get_style_defs)(
-            f'[data-bs-theme="{mode}"] .highlight'
-        )
-        stylesheet += ('\n' + rules).encode('utf-8')
-    assets = {
-        'theme.css': stylesheet,
-        'theme.js': resources.joinpath('default/theme.js').read_bytes(),
-        'search.js': resources.joinpath('default/search.js').read_bytes(),
-        '_doukimd/radix/LICENSE': resources.joinpath(
-            'vendor/radix/LICENSE'
-        ).read_bytes(),
-    }
     if settings.framework == 'bootstrap':
         for name in ['bootstrap.min.css', 'LICENSE']:
             assets[f'_doukimd/bootstrap/{name}'] = resources.joinpath(

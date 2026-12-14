@@ -8,7 +8,7 @@ import json
 import posixpath
 import shutil
 
-from collections.abc import Callable
+from collections.abc import Callable, Container
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
@@ -30,6 +30,7 @@ from pygments import highlight
 from pygments.formatters import HtmlFormatter
 from pygments.lexers import TextLexer, get_lexer_by_name
 from pygments.util import ClassNotFound
+from typeguard import TypeCheckError
 
 from doukimd.api import collect_api
 from doukimd.assets import asset_url, copy_assets
@@ -56,9 +57,15 @@ from doukimd.navigation_plan import NavigationPlan
 from doukimd.notebook_rendering import render_notebook
 from doukimd.output import PublishedFiles
 from doukimd.plugins import plugin_context
-from doukimd.routing import canonical_url, local_path, relative_public_url
+from doukimd.routing import (
+    canonical_url,
+    check_output_routes,
+    local_path,
+    relative_public_url,
+)
 from doukimd.runtime import typechecked
 from doukimd.search import search_records
+from doukimd.template_urls import TemplateURLs
 from doukimd.theme import NavigationFragments, palette_colors, theme_assets
 
 MANIFEST = '.doukimd-manifest.json'
@@ -149,8 +156,9 @@ def validate_links(
     tokens: list[Token],
     page: Page,
     pages: SiteIndex,
-    assets: dict[str, bytes],
+    assets: Container[str],
     base_url: str,
+    body_assets: dict[str, str],
 ) -> None:
     """
     title: Rewrite Markdown links and validate local files and anchors.
@@ -164,6 +172,7 @@ def validate_links(
       assets:
         description: Asset destinations and bytes included in the build.
       base_url: Configured deployment base or empty string.
+      body_assets: Output URLs from body helpers on directory routes.
     """
     prefix = unquote(urlsplit(base_url).path).rstrip('/')
 
@@ -181,6 +190,8 @@ def validate_links(
             target = urlsplit(value)
             if target.scheme or target.netloc:
                 return value
+            if target.path in body_assets:
+                return target._replace(path=body_assets[target.path]).geturl()
             path = unquote(target.path, errors='strict')
             rooted = target.path.startswith('/')
             if rooted:
@@ -219,13 +230,16 @@ def validate_links(
             raise BuildError(
                 'references', error.message, page.source
             ) from error
-        if destination is not None and target.fragment:
-            if unquote(target.fragment) not in destination.anchors:
-                raise BuildError(
-                    'references',
-                    f'Unknown heading anchor: {value}',
-                    page.source,
-                )
+        if (
+            destination is not None
+            and target.fragment
+            and unquote(target.fragment) not in destination.anchors
+        ):
+            raise BuildError(
+                'references',
+                f'Unknown heading anchor: {value}',
+                page.source,
+            )
         return (
             encoded
             + (f'?{target.query}' if target.query else '')
@@ -250,27 +264,6 @@ def validate_links(
                 raise BuildError('references', 'Link target must be text')
             child.attrSet(attribute, resolve(value))
     process_html(tokens, page, resolve)
-
-
-@private
-@typechecked
-def check_output_routes(routes: list[str]) -> None:
-    """
-    title: Reject case-insensitive file and directory collisions before output.
-    parameters:
-      routes:
-        description: Planned output routes used to validate destinations.
-    """
-    seen: set[str] = set()
-    for route in routes:
-        folded = route.casefold()
-        if folded in seen:
-            raise BuildError('planning', f'Output collides with {route}')
-        seen.add(folded)
-    for route in routes:
-        for parent in PurePosixPath(route.casefold()).parents:
-            if str(parent) in seen:
-                raise BuildError('planning', f'Output collides with {route}')
 
 
 @private
@@ -407,11 +400,38 @@ def render_site(plan: SitePlan, emit: Callable[[str, bytes], None]) -> int:
     """
     root, config, api, site = plan.root, plan.config, plan.api, plan.site
     inventory, routes, pages = api.symbols, api.routes, site.pages
+    loaders: list[BaseLoader] = []
+    if config.theme.bundled:
+        loaders.append(PackageLoader('doukimd', 'themes/default'))
+    if config.theme.directory is not None:
+        custom = project_path(root, config.theme.directory)
+        if not custom.is_dir():
+            raise BuildError('theme', 'Theme directory is missing', custom)
+        loaders.insert(0, ProjectLoader(custom))
+    environment = Environment(
+        loader=ChoiceLoader(loaders),
+        undefined=StrictUndefined,
+        autoescape=True,
+    )
+    environment.globals['navigation_fragment'] = NavigationFragments().render
+    assets = copy_assets(root, config)
+    by_route = site.by_route
+    bundled = theme_assets(config.theme)
+    if not config.search.enabled:
+        bundled.pop('search.js', None)
+    output_routes = [
+        *assets,
+        *bundled,
+        *by_route,
+        *(['search.json'] if config.search.enabled else []),
+        'symbols.json',
+    ]
+    check_output_routes([*output_routes, MANIFEST])
     context: dict[str, object] = {
         'site': config.site.model_dump(),
         'project': config.project.model_dump(),
         'theme': config.theme.model_dump(),
-        'palettes': list(palette_colors()),
+        'palettes': list(palette_colors()) if config.theme.bundled else [],
         'data': load_data(root, config),
         'api': {
             name: {
@@ -441,52 +461,43 @@ def render_site(plan: SitePlan, emit: Callable[[str, bytes], None]) -> int:
     }
     parser = markdown_parser()
     parser.options['highlight'] = highlight_code
-    documents: dict[str, list[Token]] = {}
+    documents: dict[str, tuple[list[Token], TemplateURLs]] = {}
     for page in pages:
+        urls = TemplateURLs(page, site, assets, config.site.base_url)
+        page_data = {
+            **context,
+            'page_url': urls.page_url,
+            'asset_url': urls.body_asset_url,
+        }
         parser.options['html'] = page.settings.html
         if page.notebook is not None:
-            tokens = render_notebook(page, root, config, context, parser, api)
+            tokens = render_notebook(
+                page, root, config, page_data, parser, api
+            )
         else:
-            text = expand_page(page, root, config, context)
+            text = expand_page(page, root, config, page_data)
             tokens = parse_document(parser, text, page, api)
         process_html(tokens, page)
         assign_anchors(tokens, page)
-        documents[page.route] = tokens
-    assets = copy_assets(root, config)
-    by_route = site.by_route
+        documents[page.route] = tokens, urls
     for page in pages:
-        tokens = documents[page.route]
+        tokens, urls = documents[page.route]
+        urls.validate_fragments()
         resolve_references(tokens, page, api, api)
-        validate_links(tokens, page, site, assets, config.site.base_url)
-    loaders: list[BaseLoader] = [PackageLoader('doukimd', 'themes/default')]
-    if config.theme.directory is not None:
-        custom = project_path(root, config.theme.directory)
-        if not custom.is_dir():
-            raise BuildError('theme', 'Theme directory is missing', custom)
-        loaders.insert(0, ProjectLoader(custom))
-    environment = Environment(
-        loader=ChoiceLoader(loaders),
-        undefined=StrictUndefined,
-        autoescape=True,
-    )
-    environment.globals['navigation_fragment'] = NavigationFragments().render
-    bundled = theme_assets(config.theme)
-    if not config.search.enabled:
-        bundled.pop('search.js')
-    output_routes = [
-        *assets,
-        *bundled,
-        *by_route,
-        *(['search.json'] if config.search.enabled else []),
-        'symbols.json',
-    ]
-    check_output_routes([*output_routes, MANIFEST])
+        validate_links(
+            tokens,
+            page,
+            site,
+            assets,
+            config.site.base_url,
+            urls.body_assets,
+        )
     navigation = NavigationPlan(site, api, config)
     for route, data in (*assets.items(), *bundled.items()):
         emit(route, data)
     search: list[dict[str, str]] = []
     for page in pages:
-        tokens = documents[page.route]
+        tokens, urls = documents.pop(page.route)
         content = parser.renderer.render(tokens, parser.options, {})
         relative = posixpath.dirname(page.route) or '.'
         nav = navigation.navigation(page)
@@ -509,6 +520,8 @@ def render_site(plan: SitePlan, emit: Callable[[str, bytes], None]) -> int:
             project_path(root, page.settings.template)
             html = environment.get_template(page.settings.template).render(
                 **context,
+                page_url=urls.page_url,
+                asset_url=urls.asset_url,
                 page={
                     **page_context(page, config),
                     'kind': (
@@ -535,10 +548,22 @@ def render_site(plan: SitePlan, emit: Callable[[str, bytes], None]) -> int:
                     asset_url(value, page.route, assets)
                     for value in config.theme.stylesheets
                 ],
-                stylesheet=posixpath.relpath('theme.css', relative),
-                theme_script=posixpath.relpath('theme.js', relative),
-                search_script=posixpath.relpath('search.js', relative),
-                search_index_url=posixpath.relpath('search.json', relative),
+                extra_scripts=[
+                    asset_url(value, page.route, assets)
+                    for value in config.theme.scripts
+                ],
+                stylesheet=posixpath.relpath('theme.css', relative)
+                if config.theme.bundled
+                else None,
+                theme_script=posixpath.relpath('theme.js', relative)
+                if config.theme.bundled
+                else None,
+                search_script=posixpath.relpath('search.js', relative)
+                if 'search.js' in bundled
+                else None,
+                search_index_url=posixpath.relpath('search.json', relative)
+                if config.search.enabled
+                else None,
                 framework_stylesheet=(
                     posixpath.relpath(
                         '_doukimd/bootstrap/bootstrap.min.css', relative
@@ -550,7 +575,8 @@ def render_site(plan: SitePlan, emit: Callable[[str, bytes], None]) -> int:
                     page.entry, by_route.get('index.html', pages[0]).entry
                 ),
             )
-        except TemplateError as error:
+            urls.validate_fragments()
+        except (TemplateError, TypeError, TypeCheckError) as error:
             raise BuildError('theme', str(error), page.source) from error
         emit(page.route, html.encode('utf-8'))
         del html

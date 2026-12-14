@@ -265,3 +265,105 @@ def test_invalid_encoding_and_empty_metadata(project: Path) -> None:
     page.write_bytes(b'\xff')
     with pytest.raises(BuildError, match='discovery'):
         compile_site(project / 'doukimd.yaml')
+
+
+@pytest.mark.parametrize(
+    ('pattern', 'error'),
+    [
+        ('../doukimd.yaml', 'Invalid asset pattern'),
+        ('/etc/passwd', 'Invalid asset pattern'),
+        ('C:/private', 'Invalid asset pattern'),
+        ('**.css', 'Invalid asset pattern'),
+        ('assets/**', 'No assets match'),
+        ('page.html', 'selects source'),
+        ('partial.JINJA2', 'selects source'),
+        ('notes.md', 'selects source'),
+        ('example.ipynb', 'selects source'),
+        ('logo.svg', 'collides'),
+        ('LOGO.svg', 'collides'),
+        ('logo.svg/image.png', 'collides'),
+        ('theme.js', 'collides'),
+        ('_doukimd/bootstrap', 'collides'),
+        ('search.json', 'collides'),
+        (MANIFEST, 'collides'),
+    ],
+)
+@typechecked
+def test_theme_asset_safety(project: Path, pattern: str, error: str) -> None:
+    """
+    title: Reject unsafe selections and collisions before publishing.
+    parameters:
+      project: Temporary documentation project.
+      pattern: Theme-relative asset selection.
+      error: Expected diagnostic.
+    """
+    config = project / 'doukimd.yaml'
+    build_site(config)
+    before = (project / 'build/index.html').read_bytes()
+    (project / 'docs/logo.svg').write_text('docs')
+    theme = project / 'theme'
+    theme.mkdir()
+    if error != 'Invalid asset pattern' and pattern != 'assets/**':
+        asset = theme / pattern
+        asset.parent.mkdir(parents=True, exist_ok=True)
+        asset.write_text('theme')
+    config.write_text(
+        config.read_text() + 'assets: [logo.svg]\n'
+        'theme:\n  directory: theme\n'
+        f'  assets: ["{pattern}"]\n'
+    )
+    with pytest.raises(BuildError, match=error):
+        build_site(config)
+    assert (project / 'build/index.html').read_bytes() == before
+    assert not list(project.glob('.doukimd-*'))
+
+
+@pytest.mark.parametrize(
+    ('setting', 'error'),
+    [
+        ('theme: {assets: [style.css]}', 'require theme.directory'),
+        ('theme: {bundled: false}', 'require theme.directory'),
+        ('theme: {directory: ., assets: ["**"]}', 'project root'),
+        ('theme: {directory: build/theme, assets: [a.js]}', 'overlaps'),
+        (
+            'output_dir: theme/out\ntheme: {directory: theme, assets: [a.js]}',
+            'overlaps',
+        ),
+    ],
+)
+@typechecked
+def test_theme_resource_root(project: Path, setting: str, error: str) -> None:
+    """
+    title: Require a dedicated resource directory separate from output.
+    parameters:
+      project: Temporary documentation project.
+      setting: Invalid theme or output configuration.
+      error: Expected diagnostic.
+    """
+    config = project / 'doukimd.yaml'
+    config.write_text(config.read_text() + setting + '\n')
+    with pytest.raises(BuildError, match=error):
+        compile_site(config)
+
+
+@typechecked
+def test_theme_asset_symlink(project: Path) -> None:
+    """
+    title: Keep theme assets inside their root even through linked directories.
+    parameters:
+      project: Temporary documentation project.
+    """
+    config = project / 'doukimd.yaml'
+    config.write_text(
+        config.read_text()
+        + 'theme: {directory: theme, assets: ["linked/**"]}\n'
+    )
+    (project / 'theme').mkdir()
+    try:
+        (project / 'theme/linked').symlink_to(
+            project / 'docs', target_is_directory=True
+        )
+    except OSError:
+        pytest.skip('Directory links are unavailable')
+    with pytest.raises(BuildError, match='escapes'):
+        compile_site(config)
