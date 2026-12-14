@@ -1,0 +1,12 @@
+[project]
+name = "doukimd-analytics-demo"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = ["doukimd"]
+
+[project.entry-points."doukimd.plugins"]
+analytics = "doukimd_analytics_demo"
+
+[build-system]
+requires = ["poetry-core>=2,<3"]
+build-backend = "poetry.core.masonry.api"
