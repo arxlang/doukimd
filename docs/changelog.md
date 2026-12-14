@@ -1,6 +1,23 @@
 # Release Notes
 ---
 
+# [1.5.0](https://github.com/arxlang/doukimd/compare/1.4.8...1.5.0) (2026-12-14)
+
+
+### Bug Fixes
+
+* **release:** Fix the release workflow ([#24](https://github.com/arxlang/doukimd/issues/24)) ([5265881](https://github.com/arxlang/doukimd/commit/52658819bd6925280ab15bf26d051e7b08f9a15f))
+
+
+### Features
+
+* add canonical routing, source selection and a public page catalog ([#30](https://github.com/arxlang/doukimd/issues/30)) ([431a450](https://github.com/arxlang/doukimd/commit/431a450f4dd3dff9010529b6e8c54c996740a9b8))
+* add catalog-backed content collections for templates ([#32](https://github.com/arxlang/doukimd/issues/32)) ([80ac43f](https://github.com/arxlang/doukimd/commit/80ac43f6608d99a8cfc6d89523290d30ac7f4b45))
+* **plugins:** publish generated artifacts with the site ([#33](https://github.com/arxlang/doukimd/issues/33)) ([04f8846](https://github.com/arxlang/doukimd/commit/04f8846e9fd2ce22c913630fd95b57759b8f489e))
+* **publishing:** add collection feeds, sitemaps and Git-backed page metadata ([#34](https://github.com/arxlang/doukimd/issues/34)) ([c0ea322](https://github.com/arxlang/doukimd/commit/c0ea322ee193595eb7e6957ad433746fb4ffe1ff))
+* **search:** index template content and support multilingual themes ([#35](https://github.com/arxlang/doukimd/issues/35)) ([53592e6](https://github.com/arxlang/doukimd/commit/53592e6203adb0eab0699e4243cf03a2aed67a18))
+* **theme:** support independent themes and validated template URLs ([#31](https://github.com/arxlang/doukimd/issues/31)) ([cc57103](https://github.com/arxlang/doukimd/commit/cc57103fcf91b78f2846e5806c264c598cb13938))
+
 ## [1.4.8](https://github.com/arxlang/doukimd/compare/1.4.7...1.4.8) (2026-11-20)
 
 
