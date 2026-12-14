@@ -5,11 +5,15 @@ title: Immutable build indexes and complete collection validation.
 from __future__ import annotations
 
 from dataclasses import FrozenInstanceError
+from pathlib import Path
 
 import pytest
 
 from typeguard import TypeCheckError
 
+from doukimd.build import page_catalog
+from doukimd.collections import build_collections
+from doukimd.config import load_config
 from doukimd.errors import BuildError
 from doukimd.indexes import ApiIndex, SiteIndex
 from doukimd.models import ApiSymbol, Page, PageSettings
@@ -132,3 +136,57 @@ def test_index_rejects_cyclic_parent_walk() -> None:
     )
     with pytest.raises(BuildError, match='Cyclic API parent'):
         api.ancestors(first)
+
+
+@typechecked
+def test_collection_membership(example: Path) -> None:
+    """
+    title: Share original immutable records across overlapping selections.
+    parameters:
+      example: Authored documents alongside generated API pages.
+    """
+    path = example / 'doukimd.yaml'
+    path.write_text(
+        path.read_text()
+        + """content:
+  exclude: [draft.md]
+collections:
+  all: {}
+  posts:
+    include: ["**/*.md", index.md]
+    exclude: [plain.md]
+    sort: {field: meta.date, descending: true}
+  empty:
+    include: ["missing/**"]
+    sort: {field: meta.missing}
+  by_title:
+    sort: {field: title}
+"""
+    )
+    docs = example / 'docs'
+    (docs / 'draft.md').write_text('---\ninvalid: true\n---')
+    (docs / 'plain.md').write_text('# C')
+    for name, title, date in [
+        ('a', 'Z', '2024-02-29'),
+        ('index', 'B', '2024-02-29'),
+        ('z', 'A', '2025-03-01'),
+    ]:
+        (docs / f'{name}.md').write_text(
+            f'---\nmeta:\n  date: "{date}"\n'
+            f'  details: [{{rank: 1}}]\n---\n# {title}'
+        )
+    settings = load_config(path).collections
+    catalog = page_catalog(path)
+    groups = build_collections(settings, catalog[::-1])
+    assert groups == build_collections(settings, catalog)
+    assert [p.title for p in groups['all']] == ['Z', 'B', 'C', 'A']
+    assert [p.title for p in groups['by_title']] == ['A', 'B', 'C', 'Z']
+    assert [p.title for p in groups['posts']] == ['A', 'Z', 'B']
+    assert groups['empty'] == ()
+    first = groups['posts'][0]
+    assert first is groups['all'][-1]
+    assert first is next(p for p in catalog if p.source_key == 'z.md')
+    with pytest.raises(TypeError):
+        groups['posts'] = ()
+    with pytest.raises(TypeError):
+        first.meta['details'][0]['rank'] = 2

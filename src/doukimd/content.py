@@ -31,9 +31,9 @@ from doukimd.notebooks import load_notebook, notebook_text
 from doukimd.routing import (
     api_destination,
     canonical_url,
-    matches_source,
     plan_authored_route,
     relative_public_url,
+    selects_source,
 )
 from doukimd.runtime import typechecked
 
@@ -129,10 +129,7 @@ def discover_pages(root: Path, config: Config) -> list[Page]:
         if not path.resolve().is_relative_to(docs):
             raise BuildError('discovery', 'Page escapes docs directory', path)
         key = path.relative_to(docs).as_posix()
-        selection = config.content
-        if not any(matches_source(key, p) for p in selection.include) or any(
-            matches_source(key, p) for p in selection.exclude
-        ):
+        if not selects_source(key, config.content):
             continue
         entry = plan_authored_route(key, config.routing)
         notebook = None

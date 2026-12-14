@@ -4,6 +4,8 @@ title: Validated configuration and build models.
 
 from __future__ import annotations
 
+import re
+
 from dataclasses import dataclass as snapshot
 from dataclasses import field
 from pathlib import Path
@@ -274,12 +276,52 @@ class ContentSettings(Settings):
 
 
 @public
+class CollectionSort(Settings):
+    """
+    title: Order collection members by title or a scalar metadata field.
+    attributes:
+      field: Page title or a single key under meta.
+      descending: Reverse the primary order while keeping identity ties stable.
+    """
+
+    field: str
+    descending: bool = False
+
+    @model_validator(mode='after')
+    @typechecked
+    def validate_field(self) -> CollectionSort:
+        """
+        title: Require a scalar field even if no pages match yet.
+        returns: Validated collection ordering.
+        """
+        if self.field in {'meta.authors', 'meta.tags'}:
+            raise ValueError(f'Cannot sort by list field {self.field}')
+        if not re.fullmatch(r'title|meta\.[^.\s]+', self.field):
+            raise ValueError('Use title or meta.<key> as the sort field')
+        return self
+
+
+@public
+class CollectionSettings(ContentSettings):
+    """
+    title: Select previously planned documents by their source paths.
+    attributes:
+      include: Match authored paths relative to the documentation root.
+      exclude: Omit matches even when selected by multiple patterns.
+      sort: Optional primary ordering before the identity tie-break.
+    """
+
+    sort: CollectionSort | None = None
+
+
+@public
 class Config(Settings):
     """
     title: Version one project configuration.
     attributes:
       routing: Authored page URL policy.
       content: Documentation source selection.
+      collections: Named subsets of the authored page catalog.
       schema_version:
         description: Configuration schema revision.
       site:
@@ -310,6 +352,7 @@ class Config(Settings):
 
     routing: RoutingSettings = Field(default_factory=RoutingSettings)
     content: ContentSettings = Field(default_factory=ContentSettings)
+    collections: dict[str, CollectionSettings] = Field(default_factory=dict)
     schema_version: Literal[1] = 1
     site: SiteSettings
     project: ProjectSettings

@@ -34,6 +34,7 @@ from typeguard import TypeCheckError
 
 from doukimd.api import collect_api
 from doukimd.assets import asset_url, copy_assets
+from doukimd.collections import build_collections
 from doukimd.config import load_config, load_data, project_path
 from doukimd.content import (
     ProjectLoader,
@@ -381,7 +382,18 @@ def page_catalog(config_path: Path) -> tuple[PageRecord, ...]:
     raises:
       BuildError: Invalid configuration, source, declaration or page route.
     """
-    plan = plan_site(config_path)
+    return catalog_records(plan_site(config_path))
+
+
+@private
+@typechecked
+def catalog_records(plan: SitePlan) -> tuple[PageRecord, ...]:
+    """
+    title: Snapshot an existing plan without repeating discovery.
+    parameters:
+      plan: Validated page and API indexes.
+    returns: Immutable records shared by all collection memberships.
+    """
     return tuple(
         page_record(page, plan.config.site.base_url)
         for page in plan.site.pages
@@ -400,6 +412,8 @@ def render_site(plan: SitePlan, emit: Callable[[str, bytes], None]) -> int:
     """
     root, config, api, site = plan.root, plan.config, plan.api, plan.site
     inventory, routes, pages = api.symbols, api.routes, site.pages
+    catalog = catalog_records(plan) if config.collections else ()
+    collections = build_collections(config.collections, catalog)
     loaders: list[BaseLoader] = []
     if config.theme.bundled:
         loaders.append(PackageLoader('doukimd', 'themes/default'))
@@ -429,6 +443,7 @@ def render_site(plan: SitePlan, emit: Callable[[str, bytes], None]) -> int:
     check_output_routes([*output_routes, MANIFEST])
     context: dict[str, object] = {
         'site': config.site.model_dump(),
+        'collections': collections,
         'project': config.project.model_dump(),
         'theme': config.theme.model_dump(),
         'palettes': list(palette_colors()) if config.theme.bundled else [],

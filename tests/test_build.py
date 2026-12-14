@@ -592,3 +592,59 @@ def test_output_and_source_asset_names(project: Path) -> None:
     html = compile_site(config).files['about/index.html'].decode()
     assert 'href="../a.svg">Root' in html
     assert 'href="a.svg">Nested' in html
+
+
+@typechecked
+def test_collection_example() -> None:
+    """
+    title: Use one notebook in a date-ordered blog and numbered tutorials.
+    """
+    root = Path(__file__).parents[1] / 'examples/collections'
+    result = compile_site(root / 'doukimd.yaml')
+    assert result.page_count == 6
+    home = result.files['index.html'].decode()
+    recent = home.split('id="recent-articles"')[1].split('</ul>')[0]
+    assert recent.index('blog/moon/') < recent.index('blog/observing/')
+    assert 'blog/stars/' not in recent
+    lessons = home.split('id="observing-tutorials"')[1].split('</ol>')[0]
+    assert lessons.index('tutorials/log/') < lessons.index('blog/observing/')
+    notebook = result.files['blog/observing/index.html'].decode()
+    assert 'href="../../tutorials/log/">First lesson' in notebook
+    listing = result.files['blog/index.html'].decode()
+    posts = listing.split('<article data-post')[1:]
+    assert len(posts) == 3
+    assert (
+        'href="moon/"' in posts[0] and 'src="../images/moon.svg"' in posts[0]
+    )
+    assert 'href="observing/"' in posts[1] and 'Mira Chen, Sam Lee' in posts[1]
+    assert 'Compare star counts' in posts[1] and 'Observing, Data' in posts[1]
+    assert 'href="stars/"' in posts[2]
+    assert 'src="../listing.js"' in listing
+    assert (
+        result.files['listing.js'] == (root / 'theme/listing.js').read_bytes()
+    )
+
+
+@typechecked
+def test_self_listing_is_literal(project: Path) -> None:
+    """
+    title: Allow self-membership without recursively evaluating page content.
+    parameters:
+      project: Temporary documentation project.
+    """
+    config = project / 'doukimd.yaml'
+    config.write_text(
+        config.read_text() + 'collections: {pages: {}, empty: {include: []}}\n'
+    )
+    page = project / 'docs/index.md'
+    page.write_text(
+        '---\nrender: jinja\nmeta:\n  description: "{{ missing }}"\n'
+        '  authors: [{name: Ada}]\n  date: legacy\n---\n# Home\n'
+        '{% for item in collections.pages %}'
+        '[{{ item.title }}]({{ page_url(item.identity) }}) '
+        '{{ item.meta.description }} {{ item.meta.authors[0].name }} '
+        '{{ item.body is defined }} {{ item.content is defined }}'
+        '{% endfor %} {{ collections.empty | length }}'
+    )
+    html = compile_site(config).files['index.html'].decode()
+    assert 'href="index.html">Home</a> {{ missing }} Ada False False 0' in html
