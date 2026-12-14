@@ -1,0 +1,25 @@
+site:
+  title: The Night Sky Club
+  base_url: https://example.org/club
+project:
+  name: Field notes
+routing:
+  style: directory
+collections:
+  posts:
+    include: ["blog/**/index.md", "blog/**/index.ipynb"]
+    exclude: [blog/index.md]
+    sort:
+      field: meta.date
+      descending: true
+  tutorials:
+    include: ["tutorials/**", "blog/observing/**"]
+    sort:
+      field: meta.lesson
+theme:
+  directory: theme
+  assets: [listing.js, images/**]
+navigation:
+  navbar:
+    - {title: Home, path: index.md}
+    - {title: Field notes, path: blog/index.md}

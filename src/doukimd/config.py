@@ -70,7 +70,7 @@ def read_yaml(text: str, source: Path) -> dict[str, object]:
         raw = yaml.load(text, Loader=UniqueLoader)
         validated = JSON_MAPPING.validate_python(raw, strict=True)
         return dict(validated)
-    except (yaml.YAMLError, ValidationError) as error:
+    except (yaml.YAMLError, ValueError) as error:
         raise BuildError('metadata', str(error), source) from error
     except BuildError as error:
         raise BuildError(error.phase, error.message, source) from error
@@ -122,11 +122,17 @@ def load_config(path: Path) -> Config:
         )
     if not valid_base_url(config.site.base_url):
         raise BuildError('config', 'Invalid site.base_url', path)
-    for pattern in (*config.content.include, *config.content.exclude):
-        if not safe_key(pattern):
-            raise BuildError(
-                'config', f'Invalid content pattern: {pattern}', path
-            )
+    selections = {'content': config.content}
+    for name, collection in config.collections.items():
+        if not name.strip():
+            raise BuildError('config', 'Collection name cannot be empty', path)
+        selections[f'collections.{name}'] = collection
+    for label, selection in selections.items():
+        for pattern in (*selection.include, *selection.exclude):
+            if not safe_key(pattern):
+                raise BuildError(
+                    'config', f'Invalid {label} pattern: {pattern}', path
+                )
     names = config.plugins
     if len(names) != len(set(names)):
         raise BuildError('config', 'Plugin names must be unique', path)

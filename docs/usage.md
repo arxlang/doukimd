@@ -22,7 +22,7 @@ plus the page controls described below.
 Unknown keys, duplicate keys, invalid types, and malformed YAML are errors.
 
 Enable Jinja with `render: jinja`. Templates receive `site`, `project`,
-`page`, `data`, `api`, `plugins`, and `build`. Project configuration and
+`page`, `collections`, `data`, `api`, `plugins`, and `build`. Project configuration and
 front matter remain literal YAML. Content is rendered once, before Markdown
 parsing. Values returned by templates are not evaluated again.
 
@@ -383,6 +383,74 @@ DoukiMD replaces an existing output directory only when its manifest identifies
 it as a managed build. A failed compilation preserves the previous output.
 The output directory must not overlap documentation, source, includes, theme,
 or configured data inputs.
+
+## Content collections
+
+Use a collection to list selected pages without maintaining a second index.
+For example, publish a blog from both Markdown and notebook articles and
+keep the blog landing page out of its own list.
+
+```yaml
+collections:
+  posts:
+    include: ["blog/**/index.md", "blog/**/index.ipynb"]
+    exclude: [blog/index.md]
+    sort: {field: meta.date, descending: true}
+```
+
+Patterns follow `content` rules and apply only to already selected authored
+pages. The default include pattern is `**`. Exclusions win, empty selections
+are valid, and one page can belong to several collections. Generated API
+pages are never selected. Each member is the original immutable catalog
+record. It has metadata and planned URLs, with no body or rendered HTML.
+
+In a `render: jinja` page or notebook Markdown cell, list the two most recent
+articles with links relative to the current page.
+
+```jinja
+{% for post in collections.posts[:2] -%}
+- [{{ post.title | md_text }}]({{ page_url(post.identity) }}) · {{ post.meta.date }}
+{% endfor %}
+```
+
+HTML themes receive the same `collections` mapping. Use bracket access for
+names such as `collections["items"]` that overlap mapping methods. In Python,
+pass `config.collections` and the result of `page_catalog` to
+`doukimd.collections.build_collections` to reuse a catalog without reading
+the pages again.
+
+### Ordering and metadata
+
+Collections default to ascending page identity. Sort by `title` or one
+`meta.<key>`. Every selected page needs a nonempty string or a finite number
+for that field. Mixing text and numbers, booleans, nulls and containers fails.
+Text sorts case-sensitively. Ties always use ascending identity, including
+when `descending: true`.
+
+Keep publishing fields inside front matter's `meta` mapping.
+
+```yaml
+meta:
+  date: "2026-03-09"
+  updated: "2026-03-10"
+  authors: [Mira Chen]
+  tags: [Moon, Sketching]
+  description: How we picked out crater rims in the evening light.
+  image: images/moon.svg
+  lang: en
+```
+
+Quote publication and revision dates as `YYYY-MM-DD`. Sorting by either
+checks calendar validity. Use lists of names and tags, plain text for the
+summary and language code, and a copied asset path or absolute HTTP(S) URL
+for a preview image. Pass local paths to `asset_url`. Collection ordering
+validates only its chosen field. Other JSON metadata stays available to your
+templates. The route plan owns the canonical URL.
+
+Run `doukimd build --config examples/collections/doukimd.yaml` to try the
+example. Its blog filters and paginates in the browser. All articles remain
+visible without JavaScript. The same notebook also appears in a tutorial
+sequence ordered by lesson number.
 
 ## Notebooks
 

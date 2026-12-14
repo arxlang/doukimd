@@ -14,7 +14,7 @@ from urllib.parse import quote, unquote, urlsplit
 from public import private, public
 
 from doukimd.errors import BuildError
-from doukimd.models import RouteEntry, RoutingSettings
+from doukimd.models import ContentSettings, RouteEntry, RoutingSettings
 from doukimd.runtime import typechecked
 
 
@@ -58,6 +58,21 @@ def matches_source(key: str, pattern: str) -> bool:
                 if i < len(parts) and fnmatchcase(parts[i], component)
             }
     return len(parts) in offsets
+
+
+@private
+@typechecked
+def selects_source(key: str, settings: ContentSettings) -> bool:
+    """
+    title: Apply the same source selection rules to discovery and collections.
+    parameters:
+      key: Documentation-relative source filename.
+      settings: Inclusion and exclusion patterns.
+    returns: Whether the source is included and no exclusion matches.
+    """
+    return any(matches_source(key, p) for p in settings.include) and not any(
+        matches_source(key, p) for p in settings.exclude
+    )
 
 
 @public

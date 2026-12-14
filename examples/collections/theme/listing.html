@@ -1,0 +1,26 @@
+{% extends "page.html" %}
+{% block head %}
+  <script src="{{ asset_url('listing.js') }}" defer></script>
+{% endblock %}
+{% block page_content %}
+  {{ super() }}
+  <div id="controls" hidden>
+    <label>Filter articles, authors or tags <input type="search" id="filter"></label>
+    <button id="previous">Previous</button>
+    <button id="next">Next</button>
+    <span id="status" role="status"></span>
+  </div>
+  {% for post in collections.posts %}
+  <article data-post lang="{{ post.meta.lang }}">
+    {% if post.meta.image is defined %}
+    {% set image = post.meta.image %}
+    <img src="{{ image if image.startswith(('https://', 'http://')) else asset_url(image) }}"
+         width="160" height="90" alt="">
+    {% endif %}
+    <h2><a href="{{ page_url(post.identity) }}">{{ post.title }}</a></h2>
+    <p>{{ post.meta.authors | join(', ') }} · <time datetime="{{ post.meta.date }}">{{ post.meta.date }}</time></p>
+    <p>{{ post.meta.description }}</p>
+    <p>Tags · {{ post.meta.tags | join(', ') }}</p>
+  </article>
+  {% endfor %}
+{% endblock %}
